@@ -1,0 +1,26 @@
+name = "clik"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+
+# Le site (HTML, CSS, logo) est servi directement par Cloudflare
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/ws"]
+
+# Base de données (comptes, messages)
+[[d1_databases]]
+binding = "DB"
+database_name = "clik"
+database_id = "COLLE_ICI_L_ID_DE_TA_BASE"
+migrations_dir = "migrations"
+
+# Temps réel (messages en direct, en ligne, sonnerie des appels)
+[[durable_objects.bindings]]
+name = "HUB"
+class_name = "Hub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Hub"]

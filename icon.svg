@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="clik">
+  <defs>
+    <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".42" stop-color="#c9ced8"/>
+      <stop offset=".5" stop-color="#5b6170"/>
+      <stop offset=".58" stop-color="#e6e9ef"/>
+      <stop offset="1" stop-color="#9aa1ae"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="#0b0b0f"/>
+  <path d="M373.8 157.2 A154 154 0 1 0 373.8 354.8" fill="none" stroke="url(#chrome)" stroke-width="70"/>
+  <circle cx="408" cy="256" r="40" fill="#2438ff"/>
+</svg>
