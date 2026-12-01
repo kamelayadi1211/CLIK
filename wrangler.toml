@@ -13,7 +13,7 @@ run_worker_first = ["/api/*", "/ws"]
 [[d1_databases]]
 binding = "DB"
 database_name = "clik"
-database_id = "COLLE_ICI_L_ID_DE_TA_BASE"
+database_id = "07757f97-4811-49ec-87ec-869008a16e31"
 migrations_dir = "migrations"
 
 # Temps réel (messages en direct, en ligne, sonnerie des appels)
