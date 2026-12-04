@@ -10,7 +10,10 @@ const RING_MS = 40000;
 const MEDIA_MAX = 1500000;            // 1,5 Mo par fichier
 const MEDIA_PER_HOUR = 80;
 const MEDIA_QUOTA = 300 * 1024 * 1024; // 300 Mo par personne
-const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg'];
+const VIDEO_MAX = 10 * 1000 * 1000;   // 10 Mo par vidéo
+const CHUNK = 1000000;                // les vidéos sont stockées par morceaux de 1 Mo
+const STORY_HOURS = 24;
+const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'video/mp4', 'video/webm', 'video/quicktime'];
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const USER_COLS = 'id, username, name, bio, avatar';
 
@@ -273,6 +276,73 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  /* ----- stories (24 h) ----- */
+  if (path === '/api/stories' && req.method === 'POST') {
+    const caption = String(body.caption || '').trim().slice(0, 150);
+    const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
+    if (!info || info.owner !== me.id || !/^(image|video)\//.test(info.mime)) return err('Ajoute une photo ou une vidéo.');
+    const story = await db.prepare('INSERT INTO stories(user_id, media, kind, caption, created) VALUES (?,?,?,?,?) RETURNING id').bind(me.id, body.media, info.mime.startsWith('video/') ? 'video' : 'image', caption, now()).first();
+    return json({ id: story.id });
+  }
+  if (path === '/api/stories' && req.method === 'GET') {
+    const old = await db.prepare('SELECT id, user_id, media FROM stories WHERE created < ? LIMIT 20').bind(now() - STORY_HOURS * 3600e3).all();
+    for (const o of old.results) { await db.prepare('DELETE FROM stories WHERE id = ?').bind(o.id).run(); await hub(env).deleteMedia(o.media, o.user_id); }
+    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.created, u.id AS uid, u.username, u.name, u.avatar
+      FROM stories s JOIN users u ON u.id = s.user_id
+      WHERE s.created >= ?1 AND (s.user_id = ?2 OR s.user_id IN (SELECT followee FROM follows WHERE follower = ?2)) AND ${NOT_BLOCKED('s.user_id')}
+      ORDER BY s.id ASC LIMIT 300`).bind(now() - STORY_HOURS * 3600e3, me.id).all();
+    const groups = new Map();
+    for (const r of results) {
+      if (!groups.has(r.uid)) groups.set(r.uid, { user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar }, stories: [] });
+      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, created: r.created });
+    }
+    const list = [...groups.values()].sort((a, b) => (a.user.id === me.id ? -1 : b.user.id === me.id ? 1 : b.stories[b.stories.length - 1].id - a.stories[a.stories.length - 1].id));
+    return json({ groups: list });
+  }
+  if (path === '/api/stories/delete' && req.method === 'POST') {
+    const st = await db.prepare('SELECT id, media FROM stories WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    if (!st) return err('Story introuvable.', 404);
+    await db.prepare('DELETE FROM stories WHERE id = ?').bind(st.id).run();
+    await hub(env).deleteMedia(st.media, me.id);
+    return json({ ok: true });
+  }
+
+  /* ----- reels (vidéos courtes) ----- */
+  if (path === '/api/reels' && req.method === 'POST') {
+    const caption = String(body.caption || '').trim().slice(0, 200);
+    const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
+    if (!info || info.owner !== me.id || !info.mime.startsWith('video/')) return err('Ajoute une vidéo.');
+    const r = await db.prepare('INSERT INTO reels(user_id, media, caption, created) VALUES (?,?,?,?) RETURNING id').bind(me.id, body.media, caption, now()).first();
+    return json({ id: r.id });
+  }
+  if (path === '/api/reels' && req.method === 'GET') {
+    const before = Number(url.searchParams.get('before')) || 9e15;
+    const { results } = await db.prepare(`SELECT r.id, r.media, r.caption, r.created, u.id AS uid, u.username, u.name, u.avatar,
+      (SELECT COUNT(*) FROM reel_likes WHERE reel_id = r.id) AS likes,
+      EXISTS(SELECT 1 FROM reel_likes WHERE reel_id = r.id AND user_id = ?2) AS liked
+      FROM reels r JOIN users u ON u.id = r.user_id
+      WHERE r.id < ?1 AND ${NOT_BLOCKED('r.user_id')} ORDER BY r.id DESC LIMIT 12`).bind(before, me.id).all();
+    return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
+  }
+  if (path === '/api/reels/like' && req.method === 'POST') {
+    const id = Number(body.id);
+    const r = await db.prepare('SELECT user_id FROM reels WHERE id = ?').bind(id).first();
+    if (!r || await isBlocked(env, me.id, r.user_id)) return err('Reel introuvable.', 404);
+    const had = await db.prepare('SELECT 1 FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).first();
+    if (had) await db.prepare('DELETE FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).run();
+    else await db.prepare('INSERT OR IGNORE INTO reel_likes(reel_id, user_id) VALUES (?,?)').bind(id, me.id).run();
+    const n = await db.prepare('SELECT COUNT(*) AS n FROM reel_likes WHERE reel_id = ?').bind(id).first();
+    return json({ liked: !had, likes: n.n });
+  }
+  if (path === '/api/reels/delete' && req.method === 'POST') {
+    const r = await db.prepare('SELECT id, media FROM reels WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    if (!r) return err('Reel introuvable.', 404);
+    await db.prepare('DELETE FROM reels WHERE id = ?').bind(r.id).run();
+    await db.prepare('DELETE FROM reel_likes WHERE reel_id = ?').bind(r.id).run();
+    await hub(env).deleteMedia(r.media, me.id);
+    return json({ ok: true });
+  }
+
   /* ----- conversations et messages ----- */
   if (path === '/api/conversations') {
     const { results } = await db.prepare(`
@@ -362,6 +432,7 @@ export class Hub extends DurableObject {
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec('CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, owner INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)');
       this.sql.exec('CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner, created)');
+      this.sql.exec('CREATE TABLE IF NOT EXISTS media_part(id TEXT NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(id, seq))');
     });
   }
   get sql() { return this.ctx.storage.sql; }
@@ -383,24 +454,39 @@ export class Hub extends DurableObject {
   /* --- photos et vocaux --- */
   async putMedia(owner, mime, buf) {
     if (!buf.byteLength) return { error: 'Fichier vide.' };
-    if (buf.byteLength > MEDIA_MAX) return { error: 'Fichier trop lourd (1,5 Mo maximum).', status: 413 };
+    const isVideo = mime.startsWith('video/');
+    if (buf.byteLength > (isVideo ? VIDEO_MAX : MEDIA_MAX)) return { error: isVideo ? 'Vidéo trop lourde (10 Mo maximum).' : 'Fichier trop lourd (1,5 Mo maximum).', status: 413 };
     const recent = this.sql.exec('SELECT COUNT(*) AS n FROM media WHERE owner = ? AND created > ?', owner, now() - 3600e3).one().n;
     if (recent >= MEDIA_PER_HOUR) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
     const used = this.sql.exec('SELECT COALESCE(SUM(size), 0) AS s FROM media WHERE owner = ?', owner).one().s;
     if (used + buf.byteLength > MEDIA_QUOTA) return { error: 'Espace plein. Supprime d’anciens fichiers.', status: 413 };
     const id = hex(crypto.getRandomValues(new Uint8Array(16)));
-    this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, mime, buf.byteLength, buf, now());
+    if (buf.byteLength <= CHUNK) {
+      this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, mime, buf.byteLength, buf, now());
+    } else {
+      this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, mime, buf.byteLength, new ArrayBuffer(0), now());
+      for (let i = 0, seq = 0; i < buf.byteLength; i += CHUNK, seq++) this.sql.exec('INSERT INTO media_part(id, seq, data) VALUES (?,?,?)', id, seq, buf.slice(i, i + CHUNK));
+    }
     return { id };
   }
   async getMedia(id) {
-    const r = [...this.sql.exec('SELECT mime, data FROM media WHERE id = ?', id)][0];
-    return r ? { mime: r.mime, data: r.data } : null;
+    const r = [...this.sql.exec('SELECT mime, size, data FROM media WHERE id = ?', id)][0];
+    if (!r) return null;
+    if (r.data.byteLength || !r.size) return { mime: r.mime, data: r.data };
+    const out = new Uint8Array(r.size); let off = 0;
+    for (const p of this.sql.exec('SELECT data FROM media_part WHERE id = ? ORDER BY seq', id)) { out.set(new Uint8Array(p.data), off); off += p.data.byteLength; }
+    return { mime: r.mime, data: out.buffer };
   }
   async mediaInfo(id) {
     const r = [...this.sql.exec('SELECT owner, mime FROM media WHERE id = ?', id)][0];
     return r ? { owner: r.owner, mime: r.mime } : null;
   }
-  async deleteMedia(id, owner) { this.sql.exec('DELETE FROM media WHERE id = ? AND owner = ?', id, owner); }
+  async deleteMedia(id, owner) {
+    const r = [...this.sql.exec('SELECT 1 FROM media WHERE id = ? AND owner = ?', id, owner)][0];
+    if (!r) return;
+    this.sql.exec('DELETE FROM media_part WHERE id = ?', id);
+    this.sql.exec('DELETE FROM media WHERE id = ?', id);
+  }
 
   /* --- connexions --- */
   async fetch(req) {

@@ -32,6 +32,11 @@ const ICONS = {
   msg: '<path d="M4 5h16v11H9l-5 4z"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   block: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  heart: '<path d="M12 20s-7-4.4-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.6-9 9-9 9z"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/>',
+  vol: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
+  volx: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6M21 9l-4 6"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
 };
 const FILLED = {
   play: '<path d="M7 4v16l13-8z"/>',
@@ -154,15 +159,19 @@ $('auth-form').onsubmit = async e => {
 
 /* ================= ENTRÉE ================= */
 async function boot() {
-  try { const { user, bio } = await api('/api/me'); enter({ ...user, bio }); }
-  catch { $('auth').hidden = false; setMode('login'); }
+  try {
+    const first = await window.__me;
+    if (!first) throw 0;
+    await enter({ ...first.user, bio: first.bio }, await window.__cv);
+  } catch { $('auth').hidden = false; setMode('login'); }
+  const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
 }
-async function enter(user) {
+async function enter(user, pre) {
   me = user;
   $('auth').hidden = true; app().hidden = false;
   refreshMeIcon();
   connect();
-  await loadConvos();
+  try { await loadConvos(pre); } catch {}
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
 }
@@ -171,7 +180,8 @@ const isDesktop = () => matchMedia('(min-width:821px)').matches;
 
 /* ================= NAVIGATION ================= */
 function showPane(name) {
-  ['empty', 'chat', 'profile', 'settings'].forEach(n => { $('pane-' + n).hidden = n !== name; });
+  ['empty', 'chat', 'profile', 'settings', 'reels'].forEach(n => { $('pane-' + n).hidden = n !== name; });
+  if (name !== 'reels') pauseReels();
   const detail = (name === 'chat' || name === 'profile') && (tab === 'messages' || tab === 'discover');
   app().dataset.view = detail ? 'detail' : 'list';
 }
@@ -180,9 +190,11 @@ document.querySelectorAll('#tabbar button').forEach(b => b.onclick = () => setTa
 function setTab(t) {
   tab = t;
   app().dataset.tab = t;
-  document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === t)));
+  document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === (t === 'settings' ? 'me' : t))));
   $('search').value = ''; selId = null;
+  if (t !== 'messages') $('stories').hidden = true;
   if (t === 'messages') {
+    loadStories();
     $('side-title').textContent = 'Messages'; $('search').placeholder = 'Chercher une discussion';
     renderList();
     if (chatId && isDesktop()) showPane('chat');
@@ -192,6 +204,8 @@ function setTab(t) {
     renderDiscover('');
     if (discoverUser && isDesktop()) openProfile(discoverUser);
     else { $('empty-text').textContent = 'Cherche quelqu’un pour voir son profil.'; showPane('empty'); app().dataset.view = 'list'; }
+  } else if (t === 'reels') {
+    showPane('reels'); renderReels();
   } else if (t === 'me') {
     openProfile(me.username);
   } else if (t === 'settings') {
@@ -271,8 +285,8 @@ function refreshPresence() {
 }
 
 /* ================= LISTE DES DISCUSSIONS ================= */
-async function loadConvos() {
-  const { conversations } = await api('/api/conversations');
+async function loadConvos(pre) {
+  const { conversations } = pre || await api('/api/conversations');
   convos.clear();
   conversations.forEach(c => convos.set(c.user.id, c));
 }
@@ -609,11 +623,15 @@ async function processImage(file, { max = 1280, square = 0 } = {}) {
   if (!blob) throw new Error('image');
   return { blob, w, h: hh };
 }
-async function uploadMedia(blob) {
-  const res = await fetch('/api/media', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Envoi impossible.');
-  return data;
+function uploadMedia(blob, onP) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', '/api/media'); x.setRequestHeader('Content-Type', blob.type);
+    if (onP) x.upload.onprogress = e => e.lengthComputable && onP(e.loaded / e.total);
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status >= 200 && x.status < 300 ? res(d) : rej(new Error(d.error || 'Envoi impossible.')); };
+    x.onerror = () => rej(new Error('Réseau indisponible.'));
+    x.send(blob);
+  });
 }
 $('attach').onclick = () => $('photo-input').click();
 $('photo-input').onchange = async e => {
@@ -726,7 +744,7 @@ async function openProfile(username, from) {
   showPane('profile');
   const pane = $('pane-profile');
   const isSelf = username === me.username;
-  pane.replaceChildren(profileBar(isSelf ? 'Profil' : '@' + username), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: 'Chargement…' })));
+  pane.replaceChildren(profileBar(isSelf ? 'Profil' : '@' + username, isSelf), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: 'Chargement…' })));
   try {
     const [{ profile }, mine] = await Promise.all([api('/api/profile/' + encodeURIComponent(username)), null]);
     const { posts } = await api('/api/posts/' + profile.id);
@@ -736,13 +754,15 @@ async function openProfile(username, from) {
     pane.replaceChildren(profileBar('Profil'), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: ex.message })));
   }
 }
-function profileBar(title) {
+function profileBar(title, isSelf) {
   return h('div', { class: 'p-bar' },
     h('button', { class: 'icon-btn back', 'aria-label': 'Retour', onclick: profileBack }, ic('back', 22)),
-    h('h2', { text: title }));
+    h('h2', { text: title }),
+    isSelf ? h('button', { class: 'icon-btn gear', 'aria-label': 'Réglages', title: 'Réglages', onclick: () => setTab('settings') }, ic('gear', 22)) : null);
 }
 function profileBack() {
   if (profileFrom === 'chat' && chatId) { showPane('chat'); return; }
+  if (profileFrom === 'reels') { showPane('reels'); resumeReels(); return; }
   $('empty-text').textContent = tab === 'discover' ? 'Cherche quelqu’un pour voir son profil.' : 'Choisis une discussion pour commencer.';
   showPane('empty'); app().dataset.view = 'list';
 }
@@ -774,7 +794,7 @@ function renderProfile(p, posts) {
   const grid = posts.length
     ? h('div', { class: 'posts' }, posts.map(po => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, po) }, h('img', { src: mu(po.media), alt: po.caption || 'Publication', loading: 'lazy' }))))
     : h('div', { class: 'posts-empty', text: p.isMe ? 'Pas encore de publication. Partage ta première photo.' : 'Aucune publication.' });
-  pane.replaceChildren(profileBar(p.isMe ? 'Profil' : '@' + p.username),
+  pane.replaceChildren(profileBar(p.isMe ? 'Profil' : '@' + p.username, p.isMe),
     h('div', { class: 'p-wrap' }, hero,
       p.bio ? h('p', { class: 'p-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'p-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
       counts, actions,
@@ -895,6 +915,7 @@ function renderSettings() {
     : h('button', { class: 'btn-small', text: 'Activer', onclick: async () => { await Notification.requestPermission(); renderSettings(); } });
   const blockedBox = h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('span', { class: 'grow', style: 'color:var(--muted)', text: 'Chargement…' })));
   const content = h('div', { class: 's-wrap' },
+    h('div', { class: 's-head' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour au profil', onclick: () => setTab('me') }, ic('back', 22))),
     h('h1', { text: 'Réglages' }),
     h('div', { class: 's-label', text: 'Compte' }),
     h('div', { class: 's-group' },
@@ -1108,6 +1129,279 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$
   });
   v.addEventListener('pointerup', () => { drag = false; });
 })();
+
+/* ================= VIDÉOS (préparation) ================= */
+const VIDEO_LIMIT = 9.5e6;
+function videoType(f) {
+  const t = (f.type || '').split(';')[0];
+  if (t.startsWith('video/')) return t;
+  const m = /\.(mp4|m4v|mov|webm)$/i.exec(f.name || '');
+  return m ? (m[1].toLowerCase() === 'webm' ? 'video/webm' : 'video/mp4') : '';
+}
+async function prepareVideo(f, maxSec, onP) {
+  const url = URL.createObjectURL(f);
+  try {
+    const v = document.createElement('video'); v.preload = 'metadata'; v.muted = true; v.playsInline = true; v.src = url;
+    await new Promise((ok, ko) => { v.onloadedmetadata = ok; v.onerror = () => ko(new Error('Vidéo illisible dans ce navigateur.')); });
+    if (v.duration > maxSec + 0.5) throw new Error(`Vidéo trop longue (${maxSec} s maximum).`);
+    const type = videoType(f);
+    if (f.size <= VIDEO_LIMIT && type) { onP(1); return new Blob([f], { type: type === 'video/quicktime' ? 'video/mp4' : type }); }
+    // trop lourde : on la recompresse en la relisant (durée réelle de la vidéo)
+    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) throw new Error('Vidéo trop lourde (10 Mo maximum). Choisis une vidéo plus courte.');
+    return await transcode(url, v.duration, v.videoWidth, v.videoHeight, onP);
+  } finally { URL.revokeObjectURL(url); }
+}
+async function transcode(url, dur, vw, vh, onP) {
+  const v = document.createElement('video'); v.playsInline = true; v.preload = 'auto'; v.src = url;
+  await new Promise((ok, ko) => { v.onloadeddata = ok; v.onerror = () => ko(new Error('Vidéo illisible dans ce navigateur.')); });
+  const k = Math.min(1, 720 / Math.max(vw, vh)), w = Math.max(2, Math.round(vw * k / 2) * 2), hh = Math.max(2, Math.round(vh * k / 2) * 2);
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+  const ctx = cv.getContext('2d');
+  const stream = cv.captureStream(30);
+  try { const a = audio(); const src = a.createMediaElementSource(v); const dest = a.createMediaStreamDestination(); src.connect(dest); dest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); } catch {}
+  const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
+  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 1100000, audioBitsPerSecond: 64000 });
+  const chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const done = new Promise(r => { mr.onstop = r; });
+  mr.start(500);
+  let stop = false;
+  const draw = () => { if (stop) return; ctx.drawImage(v, 0, 0, w, hh); onP(Math.min(1, v.currentTime / dur)); requestAnimationFrame(draw); };
+  v.onended = () => { stop = true; setTimeout(() => mr.state !== 'inactive' && mr.stop(), 200); };
+  await v.play(); draw();
+  await done;
+  stream.getTracks().forEach(t => t.stop());
+  const blob = new Blob(chunks, { type: (mr.mimeType || 'video/webm').split(';')[0] });
+  if (blob.size > 10e6) throw new Error('Vidéo encore trop lourde. Choisis une vidéo plus courte.');
+  return blob;
+}
+
+/* fenêtre « publier une photo / vidéo » (stories et reels) */
+function pickMedia(o) {
+  let media = null;
+  const file = h('input', { type: 'file', accept: o.videoOnly ? 'video/*' : 'image/*,video/*', hidden: true });
+  const box = h('div', {});
+  const choose = h('button', { class: 'btn-wide', text: o.videoOnly ? 'Choisir une vidéo' : 'Choisir une photo ou une vidéo', onclick: () => file.click() });
+  const cap = h('textarea', { maxlength: o.cap, placeholder: 'Ajoute une légende (facultatif)', style: 'margin-top:12px' });
+  const bar = h('b'); const prog = h('div', { class: 'progress-line', hidden: true }, bar);
+  const msg = h('p', { class: 'form-error', hidden: true });
+  const go = h('button', { class: 'btn-small primary', text: 'Publier', disabled: true });
+  box.append(choose);
+  const setP = p => { bar.style.width = Math.round(p * 100) + '%'; };
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    choose.disabled = true; choose.textContent = 'Préparation…'; msg.hidden = true; prog.hidden = false; setP(.02); go.disabled = true;
+    try {
+      const isVideo = !!videoType(f);
+      if (!isVideo && o.videoOnly) throw new Error('Choisis une vidéo.');
+      const blob = isVideo ? await prepareVideo(f, o.maxSec, p => setP(p * .5)) : (await processImage(f, { max: 1080 })).blob;
+      choose.textContent = 'Envoi…';
+      const { id } = await uploadMedia(blob, p => setP(.5 + p * .5));
+      media = id;
+      const src = URL.createObjectURL(blob);
+      box.replaceChildren(isVideo ? h('video', { class: 'preview-vid', src, controls: true, muted: true, playsinline: true }) : h('img', { class: 'preview-img', src, alt: 'Aperçu' }));
+      prog.hidden = true; go.disabled = false;
+    } catch (ex) {
+      choose.disabled = false; choose.textContent = o.videoOnly ? 'Choisir une vidéo' : 'Choisir une photo ou une vidéo'; prog.hidden = true;
+      msg.textContent = ex.message === 'image' ? 'Photo illisible.' : ex.message; msg.hidden = false;
+    }
+  };
+  go.onclick = async () => {
+    go.disabled = true;
+    try { await o.publish(media, cap.value); closeModal(); o.done(); }
+    catch (ex) { msg.textContent = ex.message; msg.hidden = false; go.disabled = false; }
+  };
+  openModal(h('h3', { text: o.title }), box, prog, cap, msg, file,
+    h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), go));
+}
+
+/* ================= STORIES ================= */
+let stories = [], storiesAt = 0, sv = null;
+const seenSet = () => { try { return new Set(JSON.parse(store.get('clik-seen') || '[]')); } catch { return new Set(); } };
+function markSeen(id) { const s = seenSet(); s.add(id); store.set('clik-seen', JSON.stringify([...s].slice(-500))); }
+async function loadStories(force) {
+  if (force || Date.now() - storiesAt > 4000) {
+    try { stories = (await api('/api/stories')).groups; storiesAt = Date.now(); } catch {}
+  }
+  renderStories();
+}
+function renderStories() {
+  const box = $('stories');
+  if (tab !== 'messages') { box.hidden = true; return; }
+  box.hidden = false;
+  const seen = seenSet();
+  const mine = stories.find(g => g.user.id === me.id);
+  const allSeen = g => g.stories.every(s => seen.has(s.id));
+  const item = (g, label, cls, click, plus) => h('div', { class: 'st ' + cls, role: 'button', tabindex: '0', onclick: click, onkeydown: e => { if (e.key === 'Enter') click(); } },
+    h('div', { class: 'ring-av' }, avatar(g, 56, false), plus ? h('span', { class: 'plus', role: 'button', 'aria-label': 'Ajouter une story', onclick: e => { e.stopPropagation(); addStory(); } }, '+') : null),
+    h('span', { class: 'lbl', text: label }));
+  const nodes = [item(me, 'Ta story', 'mine' + (mine ? (allSeen(mine) ? ' seen' : '') : ' none'), () => mine ? openStory(stories.indexOf(mine)) : addStory(), true)];
+  stories.forEach((g, i) => { if (g.user.id !== me.id) nodes.push(item(g.user, g.user.name.split(' ')[0], allSeen(g) ? 'seen' : '', () => openStory(i), false)); });
+  box.replaceChildren(...nodes);
+}
+function addStory() {
+  pickMedia({ title: 'Nouvelle story', maxSec: 30, cap: 150,
+    publish: (media, caption) => api('/api/stories', { media, caption }),
+    done: () => { loadStories(true); toast('Story publiée pour 24 h'); } });
+}
+function ago(ts) { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.floor(m / 60)} h`; }
+function openStory(gi, si) {
+  const g = stories[gi]; if (!g) return;
+  if (si == null) { const seen = seenSet(); si = g.stories.findIndex(s => !seen.has(s.id)); if (si < 0) si = 0; }
+  sv = { gi, si, raf: null };
+  $('story').hidden = false; showStory();
+}
+function stopStoryTimers() { if (sv?.raf) cancelAnimationFrame(sv.raf); if (sv) sv.raf = null; }
+function showStory() {
+  stopStoryTimers();
+  const g = stories[sv.gi], st = g.stories[sv.si];
+  markSeen(st.id);
+  const bars = g.stories.map((s, i) => h('i', { class: i < sv.si ? 'done' : '' }, h('b')));
+  $('story-bars').replaceChildren(...bars);
+  const fill = bars[sv.si].firstChild;
+  const mineStory = g.user.id === me.id;
+  $('story-top').replaceChildren(...[avatar(g.user, 36, false),
+    h('div', { class: 'who' }, h('b', { text: mineStory ? 'Ta story' : g.user.name }), h('small', { text: ago(st.created) })),
+    mineStory ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: deleteStory }, ic('trash', 20)) : null,
+    h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closeStory }, ic('close', 22))].filter(Boolean));
+  $('story-cap').textContent = st.caption || '';
+  const box = $('story-media'); box.replaceChildren();
+  const myGi = sv.gi, mySi = sv.si;
+  const alive = () => sv && sv.gi === myGi && sv.si === mySi;
+  if (st.kind === 'video') {
+    const v = h('video', { src: mu(st.media), autoplay: true, playsinline: true });
+    v.ontimeupdate = () => { if (v.duration) fill.style.width = (v.currentTime / v.duration * 100) + '%'; };
+    v.onended = () => alive() && nextStory();
+    v.onerror = () => { toast('Vidéo indisponible.'); alive() && nextStory(); };
+    box.append(v); v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  } else {
+    const img = h('img', { src: mu(st.media), alt: 'Story', onerror: () => { toast('Photo indisponible.'); alive() && nextStory(); } });
+    box.append(img);
+    const t0 = performance.now(), D = 5000;
+    const tick = t => { if (!alive()) return; const p = Math.min(1, (t - t0) / D); fill.style.width = p * 100 + '%'; if (p >= 1) nextStory(); else sv.raf = requestAnimationFrame(tick); };
+    sv.raf = requestAnimationFrame(tick);
+  }
+}
+function nextStory() {
+  const g = stories[sv.gi];
+  if (sv.si < g.stories.length - 1) sv.si++;
+  else if (sv.gi < stories.length - 1) { sv.gi++; sv.si = 0; }
+  else return closeStory();
+  showStory();
+}
+function prevStory() {
+  if (sv.si > 0) sv.si--;
+  else if (sv.gi > 0) { sv.gi--; sv.si = 0; }
+  showStory();
+}
+function closeStory() {
+  stopStoryTimers(); sv = null;
+  $('story').hidden = true; $('story-media').replaceChildren();
+  renderStories();
+}
+async function deleteStory() {
+  const g = stories[sv.gi], st = g.stories[sv.si];
+  $('story-media').querySelector('video')?.pause(); stopStoryTimers();
+  if (!await confirmModal('Supprimer cette story ?', 'Elle disparaîtra pour tout le monde.', 'Supprimer', true)) { showStory(); return; }
+  try { await api('/api/stories/delete', { id: st.id }); } catch (ex) { toast(ex.message); }
+  closeStory(); loadStories(true);
+}
+$('story-next').onclick = () => sv && nextStory();
+$('story-prev').onclick = () => sv && prevStory();
+document.addEventListener('keydown', e => {
+  if ($('story').hidden || !sv) return;
+  if (e.key === 'Escape') closeStory(); else if (e.key === 'ArrowRight') nextStory(); else if (e.key === 'ArrowLeft') prevStory();
+});
+
+/* ================= REELS ================= */
+let reels = [], reelsMore = true, reelsLoading = false, reelsReady = false, reelMuted = false;
+let reelPlay = null, reelLoad = null;
+function pauseReels() { document.querySelectorAll('#pane-reels video').forEach(v => v.pause()); }
+function resumeReels() {
+  const feed = $('reels-feed'); if (!feed) return;
+  const i = Math.round(feed.scrollTop / Math.max(1, feed.clientHeight));
+  feed.children[i]?.querySelector('video')?.play().catch(() => {});
+}
+function renderReels() {
+  const pane = $('pane-reels');
+  if (!reelsReady) {
+    reelsReady = true;
+    const feed = h('div', { class: 'reels-feed', id: 'reels-feed' });
+    pane.replaceChildren(
+      h('div', { class: 'reels-top' }, h('h2', { text: 'Reels' }), h('button', { class: 'icon-btn', 'aria-label': 'Publier un reel', onclick: addReel }, ic('plus', 22))), feed);
+    reelPlay = new IntersectionObserver(es => es.forEach(e => {
+      const v = e.target.querySelector('video'); if (!v) return;
+      if (e.isIntersecting) {
+        if (!v.src) v.src = v.dataset.src;
+        v.muted = reelMuted;
+        v.play().catch(() => { reelMuted = true; v.muted = true; v.play().catch(() => {}); syncMute(); });
+        e.target.classList.remove('paused');
+        const idx = [...feed.children].indexOf(e.target);
+        if (idx >= feed.children.length - 3) loadReels();
+      } else { v.pause(); }
+    }), { root: feed, threshold: .7 });
+    reelLoad = new IntersectionObserver(es => es.forEach(e => {
+      const v = e.target.querySelector('video');
+      if (e.isIntersecting && v && !v.src) v.src = v.dataset.src;
+    }), { root: feed, rootMargin: '150% 0px' });
+    loadReels(true);
+  } else resumeReels();
+}
+async function loadReels(reset) {
+  if (reelsLoading || (!reset && !reelsMore)) return;
+  reelsLoading = true;
+  const feed = $('reels-feed');
+  try {
+    const q = !reset && reels.length ? '?before=' + reels[reels.length - 1].id : '';
+    const { reels: list, more } = await api('/api/reels' + q);
+    if (reset) { reels = []; feed.replaceChildren(); }
+    reels.push(...list); reelsMore = more;
+    list.forEach(r => { const n = reelNode(r); feed.append(n); reelPlay.observe(n); reelLoad.observe(n); });
+    if (!reels.length) feed.replaceChildren(h('div', { class: 'reels-empty' }, h('div', {},
+      h('p', { text: 'Aucun reel pour l’instant. Sois le premier à publier !' }),
+      h('button', { class: 'btn-small primary', text: 'Publier un reel', onclick: addReel }))));
+  } catch (ex) { toast(ex.message); }
+  reelsLoading = false;
+}
+function syncMute() {
+  document.querySelectorAll('#pane-reels .rl-mute').forEach(b => b.replaceChildren(ic(reelMuted ? 'volx' : 'vol', 18)));
+  document.querySelectorAll('#pane-reels video').forEach(v => { v.muted = reelMuted; });
+}
+function reelNode(r) {
+  const v = h('video', { loop: true, playsinline: true, preload: 'metadata' }); v.dataset.src = mu(r.media); v.muted = reelMuted;
+  const likeBtn = h('button', { 'aria-label': 'J’aime' });
+  const paintLike = () => { likeBtn.className = r.liked ? 'liked' : ''; likeBtn.replaceChildren(ic('heart'), h('span', { text: r.likes || '' })); };
+  paintLike();
+  const doLike = async () => {
+    try { const d = await api('/api/reels/like', { id: r.id }); r.liked = d.liked; r.likes = d.likes; paintLike(); } catch (ex) { toast(ex.message); }
+  };
+  likeBtn.onclick = e => { e.stopPropagation(); doLike(); };
+  const el = h('div', { class: 'reel' }, v,
+    h('div', { class: 'rl-play' }, h('span', {}, ic('play', 30))));
+  let tapT;
+  el.addEventListener('click', e => {
+    if (e.target.closest('button,.rl-user')) return;
+    if (tapT) { clearTimeout(tapT); tapT = null; if (!r.liked) doLike(); return; }
+    tapT = setTimeout(() => { tapT = null; if (v.paused) { v.play().catch(() => {}); el.classList.remove('paused'); } else { v.pause(); el.classList.add('paused'); } }, 250);
+  });
+  const mute = h('button', { class: 'rl-mute', 'aria-label': 'Son', onclick: e => { e.stopPropagation(); reelMuted = !reelMuted; syncMute(); } }, ic(reelMuted ? 'volx' : 'vol', 18));
+  const act = h('div', { class: 'rl-act' }, likeBtn);
+  if (r.user.id === me.id) act.append(h('button', { 'aria-label': 'Supprimer', onclick: async e => {
+    e.stopPropagation();
+    if (!await confirmModal('Supprimer ce reel ?', 'Il disparaîtra pour tout le monde.', 'Supprimer', true)) return;
+    try { await api('/api/reels/delete', { id: r.id }); reels = reels.filter(x => x.id !== r.id); reelPlay.unobserve(el); reelLoad.unobserve(el); el.remove(); if (!reels.length) loadReels(true); } catch (ex) { toast(ex.message); }
+  } }, ic('trash'), h('span', { text: '' })));
+  el.append(mute,
+    h('div', { class: 'rl-info' },
+      h('div', { class: 'rl-user', role: 'button', tabindex: '0', onclick: () => openProfile(r.user.username, 'reels'), onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } }, avatar(r.user, 36, false), h('span', { text: r.user.name })),
+      r.caption ? h('div', { class: 'rl-cap', text: r.caption }) : null),
+    act);
+  return el;
+}
+function addReel() {
+  pickMedia({ title: 'Nouveau reel', videoOnly: true, maxSec: 60, cap: 200,
+    publish: (media, caption) => api('/api/reels', { media, caption }),
+    done: () => { toast('Reel publié'); loadReels(true); } });
+}
 
 boot();
 })();
