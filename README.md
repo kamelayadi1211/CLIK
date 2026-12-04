@@ -22,8 +22,21 @@ npx wrangler deploy
 ```
 Test local : `npx wrangler d1 migrations apply clik --local && npx wrangler dev`
 
+## Studio (publications et stories)
+Choisis une photo (ou « Texte seul »), puis ajoute des calques : texte (6 styles), stickers Y2K et emojis, mèmes, images et GIF, lieu, citations (@), musique (ta propre musique ou un extrait Apple Music), filtres. La photo reste en qualité d'origine : les calques sont rejoués par-dessus pour chaque spectateur.
+
+## Qualité
+Réglages → Qualité des envois : **Maximale** (par défaut, rien n'est compressé) ou **Normale**.
+Pas de quota par personne. Fichiers envoyés par blocs de 8 Mo (jusqu'à 60 Mo par photo ou son, 400 Mo par vidéo).
+
+## Changer de stockage plus tard (ton PC, R2…)
+Les fichiers passent tous par les méthodes `begin / putPart / finish / getRange / deleteMedia` de la classe `Hub` dans `src/worker.js`. Pour les envoyer ailleurs, il suffit de remplacer ces méthodes.
+
+## iPhone
+Safari → Partager → « Sur l'écran d'accueil » : l'icône Y2K apparaît comme une application.
+
 ## Limites connues
-- Les médias sont stockés dans un Durable Object (1,5 Mo max par photo ou vocal, 10 Mo par vidéo).
+- Les médias sont stockés dans un Durable Object (5 Go au total sur le plan gratuit de Cloudflare).
 - Pas de relais TURN : certains appels en 4G peuvent échouer. Ajoute `TURN_URL`, `TURN_USERNAME`, `TURN_PASSWORD` avec `wrangler secret put`.
 - Pas encore : changement de mot de passe, suppression de compte, mot de passe oublié.
 

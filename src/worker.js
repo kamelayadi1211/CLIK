@@ -7,13 +7,16 @@ const SESSION_DAYS = 30;
 const PBKDF2_ITER = 100000;
 const USERNAME_RE = /^[a-z0-9._]{3,20}$/i;
 const RING_MS = 40000;
-const MEDIA_MAX = 1500000;            // 1,5 Mo par fichier
-const MEDIA_PER_HOUR = 80;
-const MEDIA_QUOTA = 300 * 1024 * 1024; // 300 Mo par personne
-const VIDEO_MAX = 10 * 1000 * 1000;   // 10 Mo par vidéo
-const CHUNK = 1000000;                // les vidéos sont stockées par morceaux de 1 Mo
+const MEDIA_PER_HOUR = 300;
+const LIMITS = { image: 60e6, audio: 60e6, video: 400e6 }; // pas de quota par personne, seulement une taille max par fichier
+const CHUNK = 1000000;                // chaque fichier est stocké par morceaux de 1 Mo
+const PART = 8 * CHUNK;               // le navigateur envoie les gros fichiers par blocs de 8 Mo
+const STEP = 16 * CHUNK;              // et les relit par blocs de 16 Mo
 const STORY_HOURS = 24;
-const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'video/mp4', 'video/webm', 'video/quicktime'];
+const limitOfMime = m => LIMITS[m.split('/')[0]] || 0;
+const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/x-m4a', 'audio/wav', 'audio/x-wav', 'audio/flac', 'video/mp4', 'video/webm', 'video/quicktime'];
+const FILTERS = ['none', 'chrome', 'cyber', 'polaroid', 'noir', 'soft', 'vhs', 'candy'];
+const LAYER_TYPES = ['text', 'emoji', 'icon', 'img', 'meme', 'mention', 'place'];
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const USER_COLS = 'id, username, name, bio, avatar';
 
@@ -43,17 +46,23 @@ async function derive(password, salt, iter) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
 }
 
+const sessionCache = new Map();   // token -> { user, at } (par instance, 20 s)
 async function userFromRequest(env, req) {
   const token = parseCookies(req).clik_session;
   if (!token) return null;
-  const s = await env.DB.prepare('SELECT user_id, created FROM sessions WHERE token = ?').bind(token).first();
-  if (!s) return null;
-  if (now() - s.created > SESSION_DAYS * 864e5) {
+  const c = sessionCache.get(token);
+  if (c && now() - c.at < 20e3) return c.user;
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  if (!r) return null;
+  if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
     return null;
   }
-  const user = await env.DB.prepare(`SELECT ${USER_COLS} FROM users WHERE id = ?`).bind(s.user_id).first();
-  return user ? { ...user, token } : null;
+  const { s_created, ...u } = r;
+  const user = { ...u, token };
+  if (sessionCache.size > 500) sessionCache.clear();
+  sessionCache.set(token, { user, at: now() });
+  return user;
 }
 async function sessionCookie(env, req, userId) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
@@ -78,26 +87,96 @@ function throttled(ip) {
   return a.n > 20;
 }
 
-// réponse avec prise en charge de « Range » (nécessaire à Safari pour les vocaux)
-function mediaResponse(req, m) {
-  const data = new Uint8Array(m.data);
-  const headers = { 'content-type': m.mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+// envoi d'un fichier par blocs (sans le charger en entier), avec « Range » pour la lecture vidéo/audio
+async function serveMedia(req, env, id) {
+  const stub = hub(env);
+  const info = await stub.meta(id);
+  if (!info) return err('Fichier introuvable.', 404);
+  const size = info.size;
+  const headers = { 'content-type': info.mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+  let start = 0, end = size - 1, status = 200;
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
   if (range && (range[1] || range[2])) {
-    let start = range[1] ? Number(range[1]) : data.length - Number(range[2]);
-    let end = range[1] && range[2] ? Number(range[2]) : data.length - 1;
-    end = Math.min(end, data.length - 1);
-    if (start > end || start < 0) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${data.length}` } });
-    return new Response(data.slice(start, end + 1), { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${data.length}`, 'content-length': String(end - start + 1) } });
+    start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start > end || start >= size) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${size}` } });
+    status = 206; headers['content-range'] = `bytes ${start}-${end}/${size}`;
   }
-  return new Response(data, { headers: { ...headers, 'content-length': String(data.length) } });
+  headers['content-length'] = String(end - start + 1);
+  if (end - start + 1 <= STEP) return new Response(await stub.getRange(id, start, end), { status, headers });
+  let pos = start;
+  const body = new ReadableStream({
+    async pull(ctl) {
+      if (pos > end) return ctl.close();
+      const to = Math.min(end, pos + STEP - 1);
+      ctl.enqueue(new Uint8Array(await stub.getRange(id, pos, to)));
+      pos = to + 1;
+      if (pos > end) ctl.close();
+    },
+  });
+  return new Response(body, { status, headers });
 }
+
+
+/* ---------- Studio : calques, musique, filtres (nettoyage de ce que envoie le navigateur) ---------- */
+const clamp = (n, a, b, d = 0) => { n = Number(n); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : d; };
+const str = (v, n) => String(v ?? '').slice(0, n);
+const httpsHost = (u, ...ends) => { try { const x = new URL(u); return x.protocol === 'https:' && ends.some(e => x.hostname.endsWith(e)) ? x.href : null; } catch { return null; } };
+async function cleanMeta(env, me, raw) {
+  const m = raw && typeof raw === 'object' ? raw : {};
+  const out = { ar: clamp(m.ar, 0.5, 2, 0.8) };
+  if (FILTERS.includes(m.filter) && m.filter !== 'none') out.filter = m.filter;
+  if (m.fit === 'contain') out.fit = 'contain';
+  if (Number.isInteger(m.bg) && m.bg >= 0 && m.bg < 24) out.bg = m.bg;
+  const layers = [], mentions = [], imgs = [];
+  for (const l of Array.isArray(m.layers) ? m.layers.slice(0, 60) : []) {
+    if (!l || !LAYER_TYPES.includes(l.t)) continue;
+    const c = { t: l.t, x: clamp(l.x, -0.2, 1.2, 0.5), y: clamp(l.y, -0.2, 1.2, 0.5), s: clamp(l.s, 2, 200, 10), r: clamp(l.r, -360, 360, 0) };
+    if (l.t === 'text' || l.t === 'meme') { c.text = str(l.text, 200); c.color = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#ffffff'; c.style = str(l.style, 12); if (l.t === 'meme') c.pos = l.pos === 'bottom' ? 'bottom' : 'top'; }
+    else if (l.t === 'emoji' || l.t === 'place') c.text = str(l.text, l.t === 'emoji' ? 8 : 60);
+    else if (l.t === 'icon') c.name = str(l.name, 20);
+    else if (l.t === 'mention') { c.uid = Math.floor(Number(l.uid)) || 0; if (!c.uid) continue; mentions.push(c); }
+    else if (l.t === 'img') { c.media = str(l.media, 32); if (!/^[a-f0-9]{32}$/.test(c.media) || imgs.length >= 10) continue; imgs.push(c); }
+    if ((c.t === 'text' || c.t === 'meme' || c.t === 'emoji' || c.t === 'place') && !c.text) continue;
+    layers.push(c);
+  }
+  // les images ajoutées doivent être à moi
+  const keep = new Set();
+  for (const c of imgs) { const i = await hub(env).mediaInfo(c.media); if (i && i.owner === me.id && i.mime.startsWith('image/')) keep.add(c); }
+  // les citations doivent viser des gens qui existent et ne m'ont pas bloqué
+  const cited = [];
+  for (const c of mentions) {
+    const u = await env.DB.prepare(`SELECT id, username FROM users WHERE id = ?1 AND ${NOT_BLOCKED('users.id')}`).bind(c.uid, me.id).first();
+    if (u) { c.text = u.username; cited.push(u.id); } else keep.add(c);   // retiré plus bas
+  }
+  out.layers = layers.filter(c => !(c.t === 'img' && !keep.has(c)) && !(c.t === 'mention' && !cited.includes(c.uid)));
+  const mu = m.music;
+  if (mu && typeof mu === 'object') {
+    const music = { title: str(mu.title, 80), artist: str(mu.artist, 80) };
+    const art = httpsHost(mu.art, 'mzstatic.com'); if (art) music.art = art;
+    const url = httpsHost(mu.url, 'itunes.apple.com', 'mzstatic.com');
+    if (url) music.url = url;
+    else if (typeof mu.media === 'string' && /^[a-f0-9]{32}$/.test(mu.media)) { const i = await hub(env).mediaInfo(mu.media); if (i && i.owner === me.id && i.mime.startsWith('audio/')) music.media = mu.media; }
+    if (music.url || music.media) { music.start = clamp(mu.start, 0, 3600, 0); out.music = music; }
+  }
+  const json = JSON.stringify(out);
+  return json.length > 20000 ? null : { meta: json, mentions: [...new Set(cited)], parsed: out };
+}
+// tous les fichiers liés à une publication (photo de fond, images ajoutées, musique)
+function mediaOfRow(row) {
+  const ids = [];
+  if (row.media) ids.push(row.media);
+  try { const m = JSON.parse(row.meta || '{}'); (m.layers || []).forEach(l => l.t === 'img' && l.media && ids.push(l.media)); if (m.music?.media) ids.push(m.music.media); } catch {}
+  return ids;
+}
+const dropMedia = async (env, row, owner) => { for (const id of mediaOfRow(row)) { try { await hub(env).deleteMedia(id, owner); } catch {} } };
+const parseMeta = r => { let m = null; try { m = r.meta ? JSON.parse(r.meta) : null; } catch {} return m; };
 
 /* ---------- API ---------- */
 async function api(req, env, url) {
   const path = url.pathname;
   const ip = req.headers.get('cf-connecting-ip') || 'local';
-  const isMedia = path === '/api/media';
+  const isMedia = path === '/api/media' || path === '/api/media/part';
   const body = req.method === 'POST' && !isMedia ? await req.json().catch(() => ({})) : {};
 
   if (path === '/api/signup' && req.method === 'POST') {
@@ -128,6 +207,7 @@ async function api(req, env, url) {
   const db = env.DB;
 
   if (path === '/api/logout' && req.method === 'POST') {
+    sessionCache.delete(me.token);
     await db.prepare('DELETE FROM sessions WHERE token = ?').bind(me.token).run();
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
@@ -140,19 +220,37 @@ async function api(req, env, url) {
     return json({ iceServers });
   }
 
-  /* ----- fichiers (photos, vocaux) ----- */
-  if (isMedia && req.method === 'POST') {
-    const mime = (req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  /* ----- fichiers (photos, vocaux, vidéos, musique) ----- */
+  const mimeOf = r => (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  const limitOf = mime => LIMITS[mime.split('/')[0]];
+  if (path === '/api/media' && req.method === 'POST') {        // petit fichier, un seul envoi
+    const mime = mimeOf(req);
     if (!MEDIA_TYPES.includes(mime)) return err('Ce type de fichier n’est pas accepté.', 415);
     const buf = await req.arrayBuffer();
+    if (buf.byteLength > PART) return err('Fichier trop gros pour un seul envoi.', 413);
     const res = await hub(env).putMedia(me.id, mime, buf);
     return res.error ? err(res.error, res.status || 400) : json({ id: res.id });
   }
-  const mm = path.match(/^\/api\/media\/([a-f0-9]{32})$/);
-  if (mm && req.method === 'GET') {
-    const m = await hub(env).getMedia(mm[1]);
-    return m ? mediaResponse(req, m) : err('Fichier introuvable.', 404);
+  if (path === '/api/media/start' && req.method === 'POST') {  // gros fichier : on prépare
+    const mime = String(body.mime || '').toLowerCase(), size = Number(body.size);
+    if (!MEDIA_TYPES.includes(mime)) return err('Ce type de fichier n’est pas accepté.', 415);
+    if (!size || size > limitOf(mime)) return err(`Fichier trop gros (${Math.round(limitOf(mime) / 1e6)} Mo maximum).`, 413);
+    const res = await hub(env).begin(me.id, mime, size);
+    return res.error ? err(res.error, res.status || 400) : json({ id: res.id, part: PART });
   }
+  if (path === '/api/media/part' && req.method === 'POST') {   // un bloc
+    const id = url.searchParams.get('id') || '', k = Number(url.searchParams.get('k'));
+    if (!/^[a-f0-9]{32}$/.test(id) || !(k >= 0)) return err('Envoi invalide.');
+    const buf = await req.arrayBuffer();
+    const res = await hub(env).putPart(me.id, id, k, buf);
+    return res.error ? err(res.error, res.status || 400) : json({ ok: true });
+  }
+  if (path === '/api/media/finish' && req.method === 'POST') { // terminé
+    const res = await hub(env).finish(me.id, String(body.id || ''));
+    return res.error ? err(res.error, res.status || 400) : json({ id: res.id });
+  }
+  const mm = path.match(/^\/api\/media\/([a-f0-9]{32})$/);
+  if (mm && req.method === 'GET') return serveMedia(req, env, mm[1]);
 
   /* ----- recherche et suggestions ----- */
   if (path === '/api/users') {
@@ -174,23 +272,24 @@ async function api(req, env, url) {
   /* ----- profils ----- */
   let m = path.match(/^\/api\/profile\/([a-z0-9._]{3,20})$/i);
   if (m && req.method === 'GET') {
-    const p = await db.prepare(`SELECT ${USER_COLS}, created FROM users WHERE username = ?`).bind(m[1]).first();
-    if (!p) return err('Profil introuvable.', 404);
+    // 2 allers-retours seulement vers la base : (1) la personne et si elle m'a bloqué, (2) tout le reste d'un coup
+    const p = await db.prepare(`SELECT ${USER_COLS}, created, EXISTS(SELECT 1 FROM blocks WHERE blocker = users.id AND blocked = ?2) AS blocked_me FROM users WHERE username = ?1`).bind(m[1], me.id).first();
+    if (!p || p.blocked_me) return err('Profil introuvable.', 404);
     const isMe = p.id === me.id;
-    if (!isMe && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(p.id, me.id).first()) return err('Profil introuvable.', 404);
-    const [followers, following, posts, iFollow, followsMe, iBlocked] = await db.batch([
+    const [followers, following, posts, iFollow, followsMe, iBlocked, list] = await db.batch([
       db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee = ?').bind(p.id),
       db.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower = ?').bind(p.id),
       db.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?').bind(p.id),
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(p.id, me.id),
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
+      db.prepare('SELECT id, media, caption, meta, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(p.id),
     ]);
     return json({ profile: {
       ...publicUser(p), bio: p.bio, created: p.created, isMe,
       followers: followers.results[0].n, following: following.results[0].n, posts: posts.results[0].n,
       isFollowing: !!iFollow.results.length, followsYou: !!followsMe.results.length, blocked: !!iBlocked.results.length,
-    } });
+    }, posts: list.results.map(r => ({ ...r, meta: parseMeta(r) })) });
   }
 
   if (path === '/api/profile' && req.method === 'POST') {
@@ -206,6 +305,7 @@ async function api(req, env, url) {
     }
     if (me.avatar && me.avatar !== avatar) await hub(env).deleteMedia(me.avatar, me.id);
     await db.prepare('UPDATE users SET name = ?, bio = ?, avatar = ? WHERE id = ?').bind(name, bio, avatar, me.id).run();
+    sessionCache.delete(me.token);
     return json({ user: { id: me.id, username: me.username, name, avatar }, bio });
   }
 
@@ -256,54 +356,68 @@ async function api(req, env, url) {
   /* ----- publications ----- */
   if (path === '/api/posts' && req.method === 'POST') {
     const caption = String(body.caption || '').trim().slice(0, 300);
-    const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
-    if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Ajoute une photo.');
-    const post = await db.prepare('INSERT INTO posts(user_id, media, caption, created) VALUES (?,?,?,?) RETURNING id, media, caption, created').bind(me.id, body.media, caption, now()).first();
-    return json({ post });
+    const cm = await cleanMeta(env, me, body.meta);
+    if (!cm) return err('Publication trop chargée.');
+    const media = typeof body.media === 'string' ? body.media : '';
+    if (media) {
+      const info = await hub(env).mediaInfo(media);
+      if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Ajoute une photo.');
+    } else if (cm.parsed.bg === undefined) return err('Ajoute une photo ou choisis un fond.');
+    const post = await db.prepare('INSERT INTO posts(user_id, media, caption, meta, created) VALUES (?,?,?,?,?) RETURNING id').bind(me.id, media, caption, cm.meta, now()).first();
+    for (const uid of cm.mentions) if (uid !== me.id) await hub(env).notify(uid, 'mention', { from: publicUser(me), where: 'publication' });
+    return json({ id: post.id });
   }
   m = path.match(/^\/api\/posts\/(\d+)$/);
   if (m && req.method === 'GET') {
     const uid = Number(m[1]);
     if (uid !== me.id && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(uid, me.id).first()) return json({ posts: [] });
-    const { results } = await db.prepare('SELECT id, media, caption, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(uid).all();
-    return json({ posts: results });
+    const { results } = await db.prepare('SELECT id, media, caption, meta, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(uid).all();
+    return json({ posts: results.map(r => ({ ...r, meta: parseMeta(r) })) });
   }
   if (path === '/api/posts/delete' && req.method === 'POST') {
-    const post = await db.prepare('SELECT id, media FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    const post = await db.prepare('SELECT id, media, meta FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
     if (!post) return err('Publication introuvable.', 404);
     await db.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run();
-    await hub(env).deleteMedia(post.media, me.id);
+    await dropMedia(env, post, me.id);
     return json({ ok: true });
   }
 
   /* ----- stories (24 h) ----- */
   if (path === '/api/stories' && req.method === 'POST') {
     const caption = String(body.caption || '').trim().slice(0, 150);
-    const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
-    if (!info || info.owner !== me.id || !/^(image|video)\//.test(info.mime)) return err('Ajoute une photo ou une vidéo.');
-    const story = await db.prepare('INSERT INTO stories(user_id, media, kind, caption, created) VALUES (?,?,?,?,?) RETURNING id').bind(me.id, body.media, info.mime.startsWith('video/') ? 'video' : 'image', caption, now()).first();
+    const cm = await cleanMeta(env, me, body.meta);
+    if (!cm) return err('Story trop chargée.');
+    const media = typeof body.media === 'string' ? body.media : '';
+    let kind = 'image';
+    if (media) {
+      const info = await hub(env).mediaInfo(media);
+      if (!info || info.owner !== me.id || !/^(image|video)\//.test(info.mime)) return err('Ajoute une photo ou une vidéo.');
+      kind = info.mime.startsWith('video/') ? 'video' : 'image';
+    } else if (cm.parsed.bg === undefined) return err('Ajoute une photo, une vidéo ou choisis un fond.');
+    const story = await db.prepare('INSERT INTO stories(user_id, media, kind, caption, meta, created) VALUES (?,?,?,?,?,?) RETURNING id').bind(me.id, media, kind, caption, cm.meta, now()).first();
+    for (const uid of cm.mentions) if (uid !== me.id) await hub(env).notify(uid, 'mention', { from: publicUser(me), where: 'story' });
     return json({ id: story.id });
   }
   if (path === '/api/stories' && req.method === 'GET') {
-    const old = await db.prepare('SELECT id, user_id, media FROM stories WHERE created < ? LIMIT 20').bind(now() - STORY_HOURS * 3600e3).all();
-    for (const o of old.results) { await db.prepare('DELETE FROM stories WHERE id = ?').bind(o.id).run(); await hub(env).deleteMedia(o.media, o.user_id); }
-    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.created, u.id AS uid, u.username, u.name, u.avatar
+    const old = await db.prepare('SELECT id, user_id, media, meta FROM stories WHERE created < ? LIMIT 20').bind(now() - STORY_HOURS * 3600e3).all();
+    for (const o of old.results) { await db.prepare('DELETE FROM stories WHERE id = ?').bind(o.id).run(); await dropMedia(env, o, o.user_id); }
+    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.meta, s.created, u.id AS uid, u.username, u.name, u.avatar
       FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.created >= ?1 AND (s.user_id = ?2 OR s.user_id IN (SELECT followee FROM follows WHERE follower = ?2)) AND ${NOT_BLOCKED('s.user_id')}
       ORDER BY s.id ASC LIMIT 300`).bind(now() - STORY_HOURS * 3600e3, me.id).all();
     const groups = new Map();
     for (const r of results) {
       if (!groups.has(r.uid)) groups.set(r.uid, { user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar }, stories: [] });
-      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, created: r.created });
+      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created });
     }
     const list = [...groups.values()].sort((a, b) => (a.user.id === me.id ? -1 : b.user.id === me.id ? 1 : b.stories[b.stories.length - 1].id - a.stories[a.stories.length - 1].id));
     return json({ groups: list });
   }
   if (path === '/api/stories/delete' && req.method === 'POST') {
-    const st = await db.prepare('SELECT id, media FROM stories WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    const st = await db.prepare('SELECT id, media, meta FROM stories WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
     if (!st) return err('Story introuvable.', 404);
     await db.prepare('DELETE FROM stories WHERE id = ?').bind(st.id).run();
-    await hub(env).deleteMedia(st.media, me.id);
+    await dropMedia(env, st, me.id);
     return json({ ok: true });
   }
 
@@ -433,6 +547,7 @@ export class Hub extends DurableObject {
       this.sql.exec('CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, owner INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)');
       this.sql.exec('CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner, created)');
       this.sql.exec('CREATE TABLE IF NOT EXISTS media_part(id TEXT NOT NULL, seq INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(id, seq))');
+      this.sql.exec('CREATE TABLE IF NOT EXISTS upload(id TEXT PRIMARY KEY, owner INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, created INTEGER NOT NULL)');
     });
   }
   get sql() { return this.ctx.storage.sql; }
@@ -451,15 +566,17 @@ export class Hub extends DurableObject {
     return diff === 0;
   }
 
-  /* --- photos et vocaux --- */
+  /* --- fichiers : stockés par morceaux de 1 Mo (aucun quota par personne) ---
+     C'est ici qu'on changera le stockage plus tard (disque dur, R2…) : tout passe par ces méthodes. */
+  rateOk(owner) {
+    const a = this.sql.exec('SELECT COUNT(*) AS n FROM media WHERE owner = ? AND created > ?', owner, now() - 3600e3).one().n;
+    const b = this.sql.exec('SELECT COUNT(*) AS n FROM upload WHERE owner = ?', owner).one().n;
+    return a + b < MEDIA_PER_HOUR;
+  }
   async putMedia(owner, mime, buf) {
     if (!buf.byteLength) return { error: 'Fichier vide.' };
-    const isVideo = mime.startsWith('video/');
-    if (buf.byteLength > (isVideo ? VIDEO_MAX : MEDIA_MAX)) return { error: isVideo ? 'Vidéo trop lourde (10 Mo maximum).' : 'Fichier trop lourd (1,5 Mo maximum).', status: 413 };
-    const recent = this.sql.exec('SELECT COUNT(*) AS n FROM media WHERE owner = ? AND created > ?', owner, now() - 3600e3).one().n;
-    if (recent >= MEDIA_PER_HOUR) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
-    const used = this.sql.exec('SELECT COALESCE(SUM(size), 0) AS s FROM media WHERE owner = ?', owner).one().s;
-    if (used + buf.byteLength > MEDIA_QUOTA) return { error: 'Espace plein. Supprime d’anciens fichiers.', status: 413 };
+    if (buf.byteLength > limitOfMime(mime)) return { error: 'Fichier trop gros.', status: 413 };
+    if (!this.rateOk(owner)) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
     const id = hex(crypto.getRandomValues(new Uint8Array(16)));
     if (buf.byteLength <= CHUNK) {
       this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, mime, buf.byteLength, buf, now());
@@ -469,13 +586,47 @@ export class Hub extends DurableObject {
     }
     return { id };
   }
-  async getMedia(id) {
-    const r = [...this.sql.exec('SELECT mime, size, data FROM media WHERE id = ?', id)][0];
-    if (!r) return null;
-    if (r.data.byteLength || !r.size) return { mime: r.mime, data: r.data };
-    const out = new Uint8Array(r.size); let off = 0;
-    for (const p of this.sql.exec('SELECT data FROM media_part WHERE id = ? ORDER BY seq', id)) { out.set(new Uint8Array(p.data), off); off += p.data.byteLength; }
-    return { mime: r.mime, data: out.buffer };
+  async begin(owner, mime, size) {
+    // on nettoie les envois abandonnés depuis plus d'une heure
+    for (const r of [...this.sql.exec('SELECT id FROM upload WHERE created < ?', now() - 3600e3)]) { this.sql.exec('DELETE FROM media_part WHERE id = ?', r.id); this.sql.exec('DELETE FROM upload WHERE id = ?', r.id); }
+    if (!this.rateOk(owner)) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    this.sql.exec('INSERT INTO upload(id, owner, mime, size, created) VALUES (?,?,?,?,?)', id, owner, mime, size, now());
+    return { id };
+  }
+  async putPart(owner, id, k, buf) {
+    const up = [...this.sql.exec('SELECT size FROM upload WHERE id = ? AND owner = ?', id, owner)][0];
+    if (!up) return { error: 'Envoi introuvable.', status: 404 };
+    if (!buf.byteLength || buf.byteLength > PART || k * PART >= up.size) return { error: 'Bloc invalide.' };
+    const base = k * (PART / CHUNK);
+    for (let i = 0, n = 0; i < buf.byteLength; i += CHUNK, n++) this.sql.exec('INSERT OR REPLACE INTO media_part(id, seq, data) VALUES (?,?,?)', id, base + n, buf.slice(i, i + CHUNK));
+    return { ok: true };
+  }
+  async finish(owner, id) {
+    const up = [...this.sql.exec('SELECT mime, size FROM upload WHERE id = ? AND owner = ?', id, owner)][0];
+    if (!up) return { error: 'Envoi introuvable.', status: 404 };
+    const got = this.sql.exec('SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM media_part WHERE id = ?', id).one().n;
+    if (got !== up.size) return { error: 'Fichier incomplet. Réessaie.' };
+    this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, up.mime, up.size, new ArrayBuffer(0), now());
+    this.sql.exec('DELETE FROM upload WHERE id = ?', id);
+    return { id };
+  }
+  async meta(id) {
+    const r = [...this.sql.exec('SELECT mime, size FROM media WHERE id = ?', id)][0];
+    return r ? { mime: r.mime, size: r.size } : null;
+  }
+  async getRange(id, start, end) {
+    const r = [...this.sql.exec('SELECT size, data FROM media WHERE id = ?', id)][0];
+    if (!r) return new ArrayBuffer(0);
+    if (r.data.byteLength) return r.data.slice(start, end + 1);        // anciens fichiers, stockés d'un bloc
+    const from = Math.floor(start / CHUNK), to = Math.floor(end / CHUNK);
+    const out = new Uint8Array(end - start + 1); let off = 0;
+    for (const p of this.sql.exec('SELECT seq, data FROM media_part WHERE id = ? AND seq BETWEEN ? AND ? ORDER BY seq', id, from, to)) {
+      const d = new Uint8Array(p.data), a = p.seq === from ? start - from * CHUNK : 0;
+      const piece = d.subarray(a, Math.min(d.length, a + out.length - off));
+      out.set(piece, off); off += piece.length;
+    }
+    return out.buffer;
   }
   async mediaInfo(id) {
     const r = [...this.sql.exec('SELECT owner, mime FROM media WHERE id = ?', id)][0];

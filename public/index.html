@@ -5,9 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Clik</title>
 <meta name="description" content="Clik : messages, appels audio et vidéo avec tes proches.">
-<meta name="theme-color" content="#0b0b0f">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Clik">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0b0b0f" media="(prefers-color-scheme: dark)">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
@@ -184,6 +190,15 @@ window.__cv=window.__me.then(function(m){return m?fetch('/api/conversations').th
   <div class="story-cap" id="story-cap"></div>
   <button class="story-nav prev" id="story-prev" aria-label="Précédent"></button>
   <button class="story-nav next" id="story-next" aria-label="Suivant"></button>
+</div>
+
+<!-- visionneuse de publication -->
+<div class="pview" id="pview" role="dialog" aria-modal="true" aria-label="Publication" hidden>
+  <header class="pview-top" id="pview-top"></header>
+  <div class="pview-stage" id="pview-stage"></div>
+  <div class="pview-foot" id="pview-foot"></div>
+  <button class="story-nav prev" id="pview-prev" aria-label="Précédente"></button>
+  <button class="story-nav next" id="pview-next" aria-label="Suivante"></button>
 </div>
 
 <!-- appel entrant -->

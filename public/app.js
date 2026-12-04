@@ -9,6 +9,7 @@ const store = {
 };
 
 /* ---------- petits outils ---------- */
+const quality = () => { try { return localStorage.getItem('clik-quality') === 'normal' ? 'normal' : 'max'; } catch { return 'max'; } };
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -273,6 +274,7 @@ function connect() {
     if (tab === 'me') openProfile(me.username);
   });
   socket.on('typing', ({ from }) => showTyping(from));
+  socket.on('mention', ({ from, where }) => toast(`@${from.username} t’a cité dans ${where === 'story' ? 'une story' : 'une publication'}`));
   socket.on('call:incoming', onIncoming);
   socket.on('call:accepted', onAccepted);
   socket.on('call:taken', ({ callId }) => { if (call && call.id === callId && call.state === 'ringing-in') closeCall(); });
@@ -340,7 +342,7 @@ async function renderDiscover(q) {
   } catch (ex) { if (seq === searchSeq) list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
 }
 function personRow(u, onClick) {
-  return h('div', { class: 'prow click', role: 'button', tabindex: '0', onclick: () => (onClick ? onClick(u) : (discoverUser = u.username, openProfile(u.username))),
+  return h('div', { class: 'prow click', role: 'button', tabindex: '0', onpointerdown: () => prefetchProfile(u.username), onclick: () => (onClick ? onClick(u) : (discoverUser = u.username, openProfile(u.username, null, u))),
     onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
     avatar(u), h('div', { class: 'row-main' }, h('div', { class: 'row-name', text: u.name }), h('div', { class: 'row-sub', text: '@' + u.username })));
 }
@@ -372,7 +374,7 @@ async function openChat(id, hint) {
   if (isDesktop()) $('text').focus();
 }
 $('back').onclick = () => { chatId = null; stopRec(false); renderList(); $('empty-text').textContent = 'Choisis une discussion pour commencer.'; showPane('empty'); app().dataset.view = 'list'; };
-$('peer').onclick = () => { const u = convos.get(chatId)?.user; if (u) openProfile(u.username, 'chat'); };
+$('peer').onclick = () => { const u = convos.get(chatId)?.user; if (u) openProfile(u.username, 'chat', u); };
 
 function applyBlockedUI() {
   const b = !!iBlocked.get(chatId);
@@ -610,28 +612,51 @@ function showTyping(from) {
 }
 
 /* ================= PHOTOS ================= */
-async function processImage(file, { max = 1280, square = 0 } = {}) {
+async function processImage(file, { max = 1600, square = 0, q = .85 } = {}) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
   let sw = bmp.width, sh = bmp.height, sx = 0, sy = 0, w, hh;
   if (square) { const s = Math.min(sw, sh); sx = (sw - s) / 2; sy = (sh - s) / 2; sw = sh = s; w = hh = Math.min(square, s); }
   else { const k = Math.min(1, max / Math.max(sw, sh)); w = Math.round(sw * k); hh = Math.round(sh * k); }
   const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
-  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hh);
+  const ctx = cv.getContext('2d'); ctx.imageSmoothingQuality = 'high'; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hh);
   ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, hh);
-  let blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .82));
-  if (blob && blob.size > 1.4e6) blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .6));
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', q));
   if (!blob) throw new Error('image');
   return { blob, w, h: hh };
 }
-function uploadMedia(blob, onP) {
+// qualité maximale : la photo part telle quelle, sans aucune perte. Normale : réduite et allégée.
+const IMG_OK = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
+async function imageSize(file) { try { const b = await createImageBitmap(file); const r = { w: b.width, h: b.height }; b.close?.(); return r; } catch { return { w: 0, h: 0 }; } }
+async function prepareImage(file, { max = 1600 } = {}) {
+  const hq = quality() === 'max';
+  if (IMG_OK.includes(file.type) && file.size <= 55e6 && (hq || (file.type === 'image/gif' && file.size <= 8e6))) { const d = await imageSize(file); return { blob: file, w: d.w, h: d.h }; }
+  return processImage(file, hq ? { max: 4096, q: .97 } : { max, q: .82 });
+}
+function xhrSend(url, body, type, onP) {
   return new Promise((res, rej) => {
     const x = new XMLHttpRequest();
-    x.open('POST', '/api/media'); x.setRequestHeader('Content-Type', blob.type);
+    x.open('POST', url); x.setRequestHeader('Content-Type', type);
     if (onP) x.upload.onprogress = e => e.lengthComputable && onP(e.loaded / e.total);
-    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status >= 200 && x.status < 300 ? res(d) : rej(new Error(d.error || 'Envoi impossible.')); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch {} x.status >= 200 && x.status < 300 ? res(d) : rej(Object.assign(new Error(d.error || 'Envoi impossible.'), { status: x.status })); };
     x.onerror = () => rej(new Error('Réseau indisponible.'));
-    x.send(blob);
+    x.send(body);
   });
+}
+// petits fichiers : un seul envoi. Gros fichiers : par blocs de 8 Mo (et on réessaie si le réseau coupe).
+async function uploadMedia(blob, onP) {
+  const type = (blob.type || '').split(';')[0];
+  if (blob.size <= 8e6) return xhrSend('/api/media', blob, type, onP);
+  const st = await api('/api/media/start', { mime: type, size: blob.size });
+  let sent = 0;
+  for (let k = 0; k * st.part < blob.size; k++) {
+    const piece = blob.slice(k * st.part, (k + 1) * st.part);
+    for (let tries = 0; ; tries++) {
+      try { await xhrSend(`/api/media/part?id=${st.id}&k=${k}`, piece, 'application/octet-stream', f => onP && onP((sent + f * piece.size) / blob.size)); break; }
+      catch (ex) { if (tries >= 3 || (ex.status && ex.status < 500)) throw ex; await new Promise(r => setTimeout(r, 800 * (tries + 1))); }
+    }
+    sent += piece.size; onP && onP(sent / blob.size);
+  }
+  return api('/api/media/finish', { id: st.id });
 }
 $('attach').onclick = () => $('photo-input').click();
 $('photo-input').onchange = async e => {
@@ -640,7 +665,7 @@ $('photo-input').onchange = async e => {
 };
 async function sendPhoto(file) {
   const to = chatId;
-  let p; try { p = await processImage(file); } catch { return toast('Photo illisible. Essaie une image JPEG ou PNG.'); }
+  let p; try { p = await prepareImage(file); } catch { return toast('Photo illisible. Essaie une image JPEG ou PNG.'); }
   const m = { id: 'tmp' + Date.now(), sender: me.id, recipient: to, kind: 'image', body: JSON.stringify({ id: '', w: p.w, h: p.h }), created: Date.now(), read: 0, pending: true, local: URL.createObjectURL(p.blob) };
   addPending(m);
   try {
@@ -739,19 +764,42 @@ function confirmModal(title, msg, label, danger) {
 }
 
 /* ================= PROFIL ================= */
-async function openProfile(username, from) {
-  profileFrom = from || null;
-  showPane('profile');
+const profCache = new Map(), profInflight = new Map();
+let profNow = null;
+function fetchProfile(username) {
+  if (profInflight.has(username)) return profInflight.get(username);
+  const p = api('/api/profile/' + encodeURIComponent(username)).then(d => { profCache.set(username, d); return d; }).finally(() => profInflight.delete(username));
+  profInflight.set(username, p); return p;
+}
+const prefetchProfile = username => { if (!profCache.has(username)) fetchProfile(username).catch(() => {}); };
+function refreshProfile(username) { profCache.delete(username); openProfile(username, profileFrom); }
+function profileSkeleton(hint, username, isSelf) {
   const pane = $('pane-profile');
+  const av = hint && hint.name ? avatar(hint, 96, false) : h('div', { class: 'av sk', style: '--s:96px' });
+  pane.replaceChildren(profileBar(isSelf ? 'Profil' : '@' + username, isSelf),
+    h('div', { class: 'p-wrap loading' },
+      h('div', { class: 'p-hero' }, av, h('div', { style: 'min-width:0;flex:1' },
+        hint && hint.name ? h('h1', { class: 'p-name', text: hint.name }) : h('h1', { class: 'p-name sk', text: 'Chargement', style: 'width:60%' }),
+        h('div', { class: 'p-user' }, h('span', { class: 'mono', text: '@' + username })))),
+      h('div', { class: 'counts' }, [0, 1, 2].map(() => h('div', {}, h('b', { class: 'sk', text: '00' }), h('span', { class: 'sk', text: 'Abonnés' })))),
+      h('div', { class: 'p-actions' }, h('div', { class: 'btn-small grow sk', style: 'height:40px' })),
+      h('div', { class: 'p-sec' }, h('span', { text: 'Publications' })),
+      h('div', { class: 'sk-posts' }, [0, 1, 2, 3, 4, 5].map(() => h('i', { class: 'sk' })))));
+}
+async function openProfile(username, from, hint) {
+  profileFrom = from || null; profNow = username;
+  showPane('profile');
   const isSelf = username === me.username;
-  pane.replaceChildren(profileBar(isSelf ? 'Profil' : '@' + username, isSelf), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: 'Chargement…' })));
+  const cached = profCache.get(username);
+  if (cached) renderProfile(cached.profile, cached.posts);
+  else profileSkeleton(hint || (isSelf ? me : convos.get(hint?.id)?.user), username, isSelf);
   try {
-    const [{ profile }, mine] = await Promise.all([api('/api/profile/' + encodeURIComponent(username)), null]);
-    const { posts } = await api('/api/posts/' + profile.id);
-    if (profile.isMe) { me = { ...me, name: profile.name, bio: profile.bio, avatar: profile.avatar }; refreshMeIcon(); }
-    if (!$('pane-profile').hidden) renderProfile(profile, posts);
+    const d = await fetchProfile(username);
+    if (profNow !== username || $('pane-profile').hidden) return;
+    if (d.profile.isMe) { me = { ...me, name: d.profile.name, bio: d.profile.bio, avatar: d.profile.avatar }; refreshMeIcon(); }
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(d)) renderProfile(d.profile, d.posts);
   } catch (ex) {
-    pane.replaceChildren(profileBar('Profil'), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: ex.message })));
+    if (profNow === username && !cached) $('pane-profile').replaceChildren(profileBar('Profil'), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: ex.message })));
   }
 }
 function profileBar(title, isSelf) {
@@ -780,9 +828,9 @@ function renderProfile(p, posts) {
   const actions = h('div', { class: 'p-actions' });
   if (p.isMe) {
     actions.append(h('button', { class: 'btn-small primary grow', text: 'Modifier le profil', onclick: () => editProfile(p) }),
-      h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => newPost(p) }));
+      h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => openStudio('post') }));
   } else if (p.blocked) {
-    actions.append(h('button', { class: 'btn-small primary grow', text: 'Débloquer', onclick: async () => { await api('/api/unblock', { id: p.id }); iBlocked.set(p.id, false); toast('Débloqué'); openProfile(p.username, profileFrom); } }));
+    actions.append(h('button', { class: 'btn-small primary grow', text: 'Débloquer', onclick: async () => { await api('/api/unblock', { id: p.id }); iBlocked.set(p.id, false); toast('Débloqué'); refreshProfile(p.username); } }));
   } else {
     actions.append(
       h('button', { class: 'btn-small grow ' + (p.isFollowing ? '' : 'blue'), text: p.isFollowing ? 'Abonné' : (p.followsYou ? 'Suivre en retour' : 'Suivre'), onclick: () => toggleFollow(p) }),
@@ -792,7 +840,7 @@ function renderProfile(p, posts) {
       h('button', { class: 'icon-btn', 'aria-label': 'Bloquer', title: 'Bloquer', onclick: () => blockUser(p) }, ic('block')));
   }
   const grid = posts.length
-    ? h('div', { class: 'posts' }, posts.map(po => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, po) }, h('img', { src: mu(po.media), alt: po.caption || 'Publication', loading: 'lazy' }))))
+    ? h('div', { class: 'posts' }, posts.map((po, i) => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, posts, i) }, thumb(po))))
     : h('div', { class: 'posts-empty', text: p.isMe ? 'Pas encore de publication. Partage ta première photo.' : 'Aucune publication.' });
   pane.replaceChildren(profileBar(p.isMe ? 'Profil' : '@' + p.username, p.isMe),
     h('div', { class: 'p-wrap' }, hero,
@@ -801,34 +849,34 @@ function renderProfile(p, posts) {
       p.blocked ? h('p', { class: 'p-note', text: 'Tu as bloqué cette personne. Elle ne peut plus t’écrire ni t’appeler.' }) : null,
       h('div', { class: 'p-sec' }, h('span', { text: 'Publications' })), grid));
 }
+function thumb(po) {
+  const t = h('div', { class: 'thumb' });
+  if (!po.meta) t.append(h('img', { src: mu(po.media), alt: po.caption || 'Publication', loading: 'lazy', decoding: 'async', style: 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover' }));
+  else {
+    const f = renderFrame({ media: po.media, meta: po.meta });
+    const ar = num(po.meta.ar, .8); f.style.width = (ar > 1 ? ar * 100 : 100) + '%';
+    t.append(f);
+    if (po.meta.music) t.append(h('span', { class: 'note-badge' }, ic('mic', 11)));
+  }
+  return t;
+}
 async function toggleFollow(p) {
   try {
     await api(p.isFollowing ? '/api/unfollow' : '/api/follow', { id: p.id });
-    openProfile(p.username, profileFrom);
+    refreshProfile(p.username);
   } catch (ex) { toast(ex.message); }
 }
 async function blockUser(p) {
   if (!await confirmModal(`Bloquer ${p.name} ?`, 'Cette personne ne pourra plus t’écrire, t’appeler ni voir ton profil. Vous ne serez plus abonnés l’un à l’autre. Tu pourras la débloquer dans les réglages.', 'Bloquer', true)) return;
-  try { await api('/api/block', { id: p.id }); iBlocked.set(p.id, true); toast(`${p.name} est bloqué`); openProfile(p.username, profileFrom); } catch (ex) { toast(ex.message); }
+  try { await api('/api/block', { id: p.id }); iBlocked.set(p.id, true); toast(`${p.name} est bloqué`); refreshProfile(p.username); } catch (ex) { toast(ex.message); }
 }
 async function showFollows(p, type) {
   const list = h('div', { class: 'modal-list' }, h('p', { class: 'hint-box', text: 'Chargement…' }));
   openModal(h('h3', { text: type === 'followers' ? 'Abonnés' : 'Abonnements' }), list, h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Fermer', onclick: closeModal })));
   try {
     const { users } = await api(`/api/follows/${p.id}?type=${type}`);
-    list.replaceChildren(...(users.length ? users.map(u => personRow(u, () => { closeModal(); if (tab === 'discover') discoverUser = u.username; openProfile(u.username, null); })) : [h('p', { class: 'hint-box', text: type === 'followers' ? 'Aucun abonné pour l’instant.' : 'Aucun abonnement pour l’instant.' })]));
+    list.replaceChildren(...(users.length ? users.map(u => personRow(u, () => { closeModal(); if (tab === 'discover') discoverUser = u.username; openProfile(u.username, null, u); })) : [h('p', { class: 'hint-box', text: type === 'followers' ? 'Aucun abonné pour l’instant.' : 'Aucun abonnement pour l’instant.' })]));
   } catch (ex) { list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
-}
-async function openPost(p, po) {
-  const cap = h('div', { class: 'lb-cap' });
-  if (po.caption) cap.append(h('span', { text: po.caption }));
-  cap.append(h('span', { class: 'mono', style: 'color:#9aa0b0', text: new Date(po.created).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) }));
-  if (p.isMe) cap.append(h('button', { class: 'btn-small danger', style: 'background:rgba(255,255,255,.1);border-color:transparent', text: 'Supprimer', onclick: async () => {
-    closeLightbox();
-    if (!await confirmModal('Supprimer cette publication ?', 'Elle disparaîtra de ton profil.', 'Supprimer', true)) return;
-    try { await api('/api/posts/delete', { id: po.id }); openProfile(p.username); } catch (ex) { toast(ex.message); }
-  } }));
-  $('lb-img').src = mu(po.media); $('lb-cap').replaceChildren(cap); $('lightbox').hidden = false;
 }
 function field(label, input) { return h('label', { class: 'field' }, h('span', { text: label }), input); }
 function editProfile(p) {
@@ -843,7 +891,7 @@ function editProfile(p) {
   file.onchange = async () => {
     const f = file.files[0]; if (!f) return;
     try {
-      const pr = await processImage(f, { square: 400 });
+      const pr = await processImage(f, { square: 512, q: .92 });
       const { id } = await uploadMedia(pr.blob);
       newAvatar = id;
       holder.replaceChildren(h('div', { class: 'av', style: '--s:72px' }, h('img', { src: URL.createObjectURL(pr.blob), alt: '' })));
@@ -855,7 +903,7 @@ function editProfile(p) {
       const body = { name: name.value, bio: bio.value };
       if (newAvatar !== undefined) body.avatar = newAvatar;
       const r = await api('/api/profile', body);
-      me = { ...me, ...r.user, bio: r.bio }; refreshMeIcon(); closeModal(); openProfile(me.username);
+      me = { ...me, ...r.user, bio: r.bio }; profCache.delete(me.username); refreshMeIcon(); closeModal(); openProfile(me.username);
       if (tab === 'settings') renderSettings();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; }
   };
@@ -866,38 +914,20 @@ function editProfile(p) {
     field('Nom', name), field('Bio', bio), err,
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), save));
 }
-function newPost(p) {
-  let media = null;
-  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
-  const box = h('div', {});
-  const cap = h('textarea', { maxlength: 300, placeholder: 'Ajoute une légende (facultatif)' });
-  const go = h('button', { class: 'btn-small primary', text: 'Publier', disabled: true });
-  const choose = h('button', { class: 'btn-wide', text: 'Choisir une photo', onclick: () => file.click() });
-  box.append(choose);
-  file.onchange = async () => {
-    const f = file.files[0]; if (!f) return;
-    choose.disabled = true; choose.textContent = 'Préparation…';
-    try {
-      const pr = await processImage(f, { max: 1440 });
-      const { id } = await uploadMedia(pr.blob);
-      media = id; go.disabled = false;
-      box.replaceChildren(h('img', { class: 'preview-img', src: URL.createObjectURL(pr.blob), alt: 'Aperçu' }));
-    } catch (ex) { choose.disabled = false; choose.textContent = 'Choisir une photo'; toast(ex.message === 'image' ? 'Photo illisible.' : ex.message); }
-  };
-  go.onclick = async () => {
-    go.disabled = true;
-    try { await api('/api/posts', { media, caption: cap.value }); closeModal(); openProfile(p.username); toast('Publié'); }
-    catch (ex) { toast(ex.message); go.disabled = false; }
-  };
-  openModal(h('h3', { text: 'Nouvelle publication' }), box, cap, file,
-    h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), go));
-}
-
 /* ================= RÉGLAGES ================= */
 function switchBtn(on, onToggle, label) {
   const b = h('button', { class: 'switch', role: 'switch', 'aria-pressed': String(on), 'aria-label': label });
   b.onclick = () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(v)); onToggle(v); };
   return b;
+}
+function qualitySeg() {
+  const cur = quality();
+  const seg = h('div', { class: 'seg' }, [['max', 'Maximale'], ['normal', 'Normale']].map(([v, l]) =>
+    h('button', { 'aria-pressed': String(cur === v), text: l, onclick: () => {
+      try { localStorage.setItem('clik-quality', v); } catch {}
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === l)));
+    } })));
+  return seg;
 }
 function renderSettings() {
   const pane = $('pane-settings');
@@ -923,6 +953,8 @@ function renderSettings() {
         h('div', { class: 'grow' }, h('b', { text: me.name }), h('small', { class: 'mono', text: '@' + me.username })),
         h('span', { class: 'mono', style: 'color:var(--muted)', text: 'Voir ›' })),
       h('button', { class: 's-row link', onclick: async () => { await openProfileThenEdit(); } }, h('div', { class: 'grow', text: 'Modifier le profil' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' }))),
+    h('div', { class: 's-label', text: 'Qualité' }),
+    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Qualité des envois' }), h('small', { text: 'Maximale : photos et vidéos envoyées sans aucune perte. Normale : plus légères, plus rapides.' })), qualitySeg())),
     h('div', { class: 's-label', text: 'Apparence' }),
     h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow', text: 'Thème' }), seg)),
     h('div', { class: 's-label', text: 'Sons et alertes' }),
@@ -932,6 +964,9 @@ function renderSettings() {
       h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Notifications' }), h('small', { text: 'Quand Clik est en arrière-plan' })), notifBtn)),
     h('div', { class: 's-label', text: 'Confidentialité' }),
     blockedBox,
+    h('div', { class: 's-label', text: 'Installer Clik' }),
+    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Sur l’écran d’accueil de l’iPhone' }),
+      h('small', { text: 'Ouvre Clik dans Safari, touche le bouton Partager (le carré avec la flèche), puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })))),
     h('div', { class: 's-label', text: 'Session' }),
     h('div', { class: 's-group' }, h('button', { class: 's-row link danger', text: 'Se déconnecter', onclick: async () => { try { await api('/api/logout', {}); } catch {} location.reload(); } })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:24px', text: 'Clik · messages, appels audio et vidéo' }));
@@ -1131,7 +1166,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$
 })();
 
 /* ================= VIDÉOS (préparation) ================= */
-const VIDEO_LIMIT = 9.5e6;
+const VIDEO_LIMIT = 25e6;   // en qualité normale, au-dessus on recompresse
 function videoType(f) {
   const t = (f.type || '').split(';')[0];
   if (t.startsWith('video/')) return t;
@@ -1145,9 +1180,14 @@ async function prepareVideo(f, maxSec, onP) {
     await new Promise((ok, ko) => { v.onloadedmetadata = ok; v.onerror = () => ko(new Error('Vidéo illisible dans ce navigateur.')); });
     if (v.duration > maxSec + 0.5) throw new Error(`Vidéo trop longue (${maxSec} s maximum).`);
     const type = videoType(f);
-    if (f.size <= VIDEO_LIMIT && type) { onP(1); return new Blob([f], { type: type === 'video/quicktime' ? 'video/mp4' : type }); }
+    const relabel = () => new Blob([f], { type: type === 'video/quicktime' ? 'video/mp4' : type });
+    if (quality() === 'max' && type) {                                   // qualité maximale : la vidéo part telle quelle
+      if (f.size > 400e6) throw new Error('Vidéo trop lourde (400 Mo maximum).');
+      onP(1); return relabel();
+    }
+    if (f.size <= VIDEO_LIMIT && type) { onP(1); return relabel(); }
     // trop lourde : on la recompresse en la relisant (durée réelle de la vidéo)
-    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) throw new Error('Vidéo trop lourde (10 Mo maximum). Choisis une vidéo plus courte.');
+    if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) throw new Error('Vidéo trop lourde. Choisis une vidéo plus courte.');
     return await transcode(url, v.duration, v.videoWidth, v.videoHeight, onP);
   } finally { URL.revokeObjectURL(url); }
 }
@@ -1160,7 +1200,7 @@ async function transcode(url, dur, vw, vh, onP) {
   const stream = cv.captureStream(30);
   try { const a = audio(); const src = a.createMediaElementSource(v); const dest = a.createMediaStreamDestination(); src.connect(dest); dest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); } catch {}
   const type = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t));
-  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 1100000, audioBitsPerSecond: 64000 });
+  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), videoBitsPerSecond: 2500000, audioBitsPerSecond: 96000 });
   const chunks = []; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   const done = new Promise(r => { mr.onstop = r; });
   mr.start(500);
@@ -1171,7 +1211,7 @@ async function transcode(url, dur, vw, vh, onP) {
   await done;
   stream.getTracks().forEach(t => t.stop());
   const blob = new Blob(chunks, { type: (mr.mimeType || 'video/webm').split(';')[0] });
-  if (blob.size > 10e6) throw new Error('Vidéo encore trop lourde. Choisis une vidéo plus courte.');
+  if (blob.size > 400e6) throw new Error('Vidéo encore trop lourde. Choisis une vidéo plus courte.');
   return blob;
 }
 
@@ -1193,7 +1233,7 @@ function pickMedia(o) {
     try {
       const isVideo = !!videoType(f);
       if (!isVideo && o.videoOnly) throw new Error('Choisis une vidéo.');
-      const blob = isVideo ? await prepareVideo(f, o.maxSec, p => setP(p * .5)) : (await processImage(f, { max: 1080 })).blob;
+      const blob = isVideo ? await prepareVideo(f, o.maxSec, p => setP(p * .5)) : (await prepareImage(f)).blob;
       choose.textContent = 'Envoi…';
       const { id } = await uploadMedia(blob, p => setP(.5 + p * .5));
       media = id;
@@ -1238,47 +1278,147 @@ function renderStories() {
   stories.forEach((g, i) => { if (g.user.id !== me.id) nodes.push(item(g.user, g.user.name.split(' ')[0], allSeen(g) ? 'seen' : '', () => openStory(i), false)); });
   box.replaceChildren(...nodes);
 }
-function addStory() {
-  pickMedia({ title: 'Nouvelle story', maxSec: 30, cap: 150,
-    publish: (media, caption) => api('/api/stories', { media, caption }),
-    done: () => { loadStories(true); toast('Story publiée pour 24 h'); } });
+/* --- cadre à calques : la même image sert aux stories, aux publications, aux miniatures et au studio --- */
+const BGS = [
+  'linear-gradient(135deg,#2438ff,#7a5cff)','linear-gradient(135deg,#ff5fa2,#ff8a00)','linear-gradient(160deg,#00c6ff,#2438ff)','linear-gradient(135deg,#0b0b0f,#2a2d3a)',
+  'linear-gradient(135deg,#14a660,#b6f500)','linear-gradient(135deg,#ff3b30,#d6337a)','linear-gradient(160deg,#ffe14a,#ff8a00)','linear-gradient(135deg,#7a5cff,#ff5fa2)',
+  'linear-gradient(135deg,#e8f0ff,#b9c8e6 45%,#6a7aa0)','linear-gradient(160deg,#00e1ff,#7a5cff 60%,#ff5fa2)','linear-gradient(135deg,#1b1d26,#2438ff)','linear-gradient(135deg,#ff9ad5,#ffd6f0)',
+  'linear-gradient(135deg,#00a3c4,#14a660)','linear-gradient(160deg,#ff8a00,#ff3b30 60%,#7a1fff)','linear-gradient(135deg,#070a52,#00a6ff)','linear-gradient(135deg,#f3f4f7,#d6dbe8)',
+  'conic-gradient(from 200deg at 50% 50%,#2438ff,#7a5cff,#d6337a,#ff8a00,#2438ff)','radial-gradient(circle at 30% 20%,#8ff7ff,#2438ff 60%,#070a52)','linear-gradient(135deg,#d6337a,#2438ff)','linear-gradient(135deg,#b6f500,#00c6ff)',
+  'linear-gradient(135deg,#3a0ca3,#f72585)','linear-gradient(135deg,#0b0b0f,#d6337a)','linear-gradient(160deg,#ffffff,#ffd6f0 50%,#9ad0ff)','linear-gradient(135deg,#232526,#414345)',
+];
+const ICONSET = {
+  sparkle: '<svg viewBox="0 0 100 100"><path d="M50 4C55 38 62 45 96 50 62 55 55 62 50 96 45 62 38 55 4 50 38 45 45 38 50 4z" fill="#ffe14a" stroke="#fff" stroke-width="5" stroke-linejoin="round"/></svg>',
+  heart: '<svg viewBox="0 0 100 100"><path d="M50 88S8 62 8 34a22 22 0 0 1 42-9 22 22 0 0 1 42 9c0 28-42 54-42 54z" fill="#ff3d8b" stroke="#fff" stroke-width="5" stroke-linejoin="round"/><ellipse cx="28" cy="32" rx="9" ry="5" fill="#fff" opacity=".7" transform="rotate(-35 28 32)"/></svg>',
+  smile: '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" fill="#ffe14a" stroke="#0b0b0f" stroke-width="5"/><circle cx="35" cy="42" r="6" fill="#0b0b0f"/><circle cx="65" cy="42" r="6" fill="#0b0b0f"/><path d="M26 58c6 18 42 18 48 0" fill="none" stroke="#0b0b0f" stroke-width="6" stroke-linecap="round"/></svg>',
+  flame: '<svg viewBox="0 0 100 100"><path d="M52 4C58 26 84 38 84 64a34 34 0 0 1-68 0c0-16 8-26 16-34 2 10 6 14 12 16C42 30 44 16 52 4z" fill="#ff6a00" stroke="#fff" stroke-width="5" stroke-linejoin="round"/><path d="M50 94c-12 0-20-8-20-18 0-12 12-18 16-30 8 8 24 16 24 30 0 10-8 18-20 18z" fill="#ffe14a"/></svg>',
+  bolt: '<svg viewBox="0 0 100 100"><path d="M58 4 20 56h26L38 96 82 40H56z" fill="#ffe14a" stroke="#0b0b0f" stroke-width="5" stroke-linejoin="round"/></svg>',
+  butterfly: '<svg viewBox="0 0 100 100"><path d="M50 50C34 14 6 16 8 40c1 14 18 20 28 16-12 6-20 22-8 34 12 10 20-8 22-40zm0 0c16-36 44-34 42-10-1 14-18 20-28 16 12 6 20 22 8 34-12 10-20-8-22-40z" fill="#4a63ff" stroke="#fff" stroke-width="4" stroke-linejoin="round"/><path d="M50 30v44" stroke="#0b0b0f" stroke-width="5" stroke-linecap="round"/></svg>',
+  cd: '<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" fill="#d9e4ff" stroke="#fff" stroke-width="4"/><path d="M50 5a45 45 0 0 1 40 24L50 50z" fill="#ff5fa2" opacity=".8"/><path d="M90 29A45 45 0 0 1 72 88L50 50z" fill="#00e1ff" opacity=".8"/><path d="M10 71A45 45 0 0 1 28 12L50 50z" fill="#b6f500" opacity=".7"/><circle cx="50" cy="50" r="14" fill="#2438ff" stroke="#fff" stroke-width="4"/><circle cx="50" cy="50" r="5" fill="#fff"/></svg>',
+  cursor: '<svg viewBox="0 0 100 100"><path d="M24 8v72l18-16 12 28 14-6-12-27h26z" fill="#fff" stroke="#0b0b0f" stroke-width="6" stroke-linejoin="round"/></svg>',
+  burst: '<svg viewBox="0 0 100 100"><path d="M50 2 61 20 82 12 80 34 98 38 86 55 98 72 78 74 76 96 58 86 44 98 38 78 16 84 20 62 2 52 18 40 8 20 30 26z" fill="#ff3d8b" stroke="#fff" stroke-width="4" stroke-linejoin="round"/><text x="50" y="58" font-family="Arial Black,sans-serif" font-size="24" font-weight="900" text-anchor="middle" fill="#fff">WOW</text></svg>',
+  bubble: '<svg viewBox="0 0 100 100"><path d="M14 14h72a8 8 0 0 1 8 8v40a8 8 0 0 1-8 8H48L28 90V70H14a8 8 0 0 1-8-8V22a8 8 0 0 1 8-8z" fill="#fff" stroke="#0b0b0f" stroke-width="5" stroke-linejoin="round"/><circle cx="32" cy="42" r="5" fill="#0b0b0f"/><circle cx="50" cy="42" r="5" fill="#0b0b0f"/><circle cx="68" cy="42" r="5" fill="#0b0b0f"/></svg>',
+  star: '<svg viewBox="0 0 100 100"><path d="M50 6 62 38l34 2-27 21 9 33-28-19-28 19 9-33L4 40l34-2z" fill="#d9e4ff" stroke="#2438ff" stroke-width="5" stroke-linejoin="round"/></svg>',
+  y2k: '<svg viewBox="0 0 160 70"><rect x="4" y="6" width="152" height="58" rx="29" fill="#2438ff" stroke="#fff" stroke-width="5"/><rect x="12" y="12" width="136" height="20" rx="10" fill="#fff" opacity=".25"/><text x="80" y="50" font-family="Arial Black,sans-serif" font-size="32" font-weight="900" text-anchor="middle" fill="#fff">Y2K</text></svg>',
+};
+const num = (v, d) => Number.isFinite(+v) ? +v : d;
+const safeColor = c => /^#[0-9a-f]{6}$/i.test(c) ? c : '#ffffff';
+function placeLayer(el, l) {
+  el.style.left = (num(l.x, .5) * 100) + '%'; el.style.top = (num(l.y, .5) * 100) + '%';
+  el.style.setProperty('--s', num(l.s, 10)); el.style.setProperty('--c', safeColor(l.color));
+  el.style.transform = `translate(-50%,-50%) rotate(${num(l.r, 0)}deg)`;
 }
+function layerEl(l, o = {}) {
+  const st = String(l.style || '').replace(/[^a-z]/g, '');
+  const el = h('div', { class: `layer l-${String(l.t).replace(/[^a-z]/g, '')}${st ? ' st-' + st : ''}` });
+  if (l.id != null) el.dataset.lid = l.id;
+  placeLayer(el, l);
+  if (l.t === 'icon') { if (ICONSET[l.name]) el.innerHTML = ICONSET[l.name]; }       // dessins fixes de l'application
+  else if (l.t === 'img') el.append(h('img', { src: l.local || mu(l.media), alt: '', draggable: 'false' }));
+  else el.textContent = l.t === 'mention' ? '@' + l.text : l.text;
+  if (l.t === 'mention' && !o.edit) el.onclick = e => { e.stopPropagation(); closeOverlays(); openProfile(l.text, 'x', { id: l.uid, username: l.text, name: l.text }); };
+  return el;
+}
+function renderFrame(it, o = {}) {
+  const meta = it.meta || {};
+  const frame = h('div', { class: 'frame' + (meta.fit === 'contain' ? ' contain' : '') + (/^[a-z]+$/.test(meta.filter || '') ? ' f-' + meta.filter : '') });
+  frame.style.setProperty('--ar', num(meta.ar, .8));
+  const src = it.local || (it.media ? mu(it.media) : null);
+  if (src) {
+    if (it.kind === 'video') frame.append(h('video', { class: 'fm', src, playsinline: true, preload: 'auto' }));
+    else frame.append(h('img', { class: 'fbg', src, alt: '', decoding: 'async' }), h('img', { class: 'fm', src, alt: '', decoding: 'async', draggable: 'false' }));
+  } else frame.style.background = BGS[meta.bg] || BGS[0];
+  const layers = h('div', { class: 'layers' });
+  (meta.layers || []).forEach(l => layers.append(layerEl(l, o)));
+  frame.append(layers);
+  return frame;
+}
+function closeOverlays() { if (sv) closeStory(); if (pv) closePost(); }
+
+/* --- musique des stories et des publications --- */
+let curMusic = null;
+function startMusic(m) {
+  stopMusic();
+  const src = m.url || (m.media && mu(m.media)); if (!src) return null;
+  const a = new Audio(src); a.loop = true; a.preload = 'auto';
+  a.addEventListener('loadedmetadata', () => { try { if (m.start) a.currentTime = m.start; } catch {} }, { once: true });
+  a.play().catch(() => {});
+  curMusic = a; return a;
+}
+function stopMusic() { if (curMusic) { curMusic.pause(); curMusic.removeAttribute('src'); curMusic.load(); curMusic = null; } }
+function musicChip(m, cls = '') {
+  return h('div', { class: 'music-chip ' + cls }, m.art ? h('img', { src: m.art, alt: '' }) : h('span', { class: 'ph' }, ic('mic', 13)),
+    h('span', { class: 't', text: [m.title, m.artist].filter(Boolean).join(' · ') || 'Musique' }));
+}
+
+/* ================= STORIES ================= */
+let studioP;
+function loadStudio() {
+  return studioP ||= new Promise((res, rej) => {
+    const s = document.createElement('script'); s.src = '/studio.js';
+    s.onload = () => res(window.ClikStudio); s.onerror = () => { studioP = null; rej(new Error('studio')); };
+    document.head.append(s);
+  });
+}
+function openStudio(kind) {
+  return loadStudio().then(S => S.open({ kind, onDone: () => {
+    if (kind === 'story') { loadStories(true); toast('Story publiée pour 24 h'); }
+    else { toast('Publié'); profCache.delete(me.username); if (!$('pane-profile').hidden) openProfile(me.username); }
+  } })).catch(() => toast('Studio indisponible. Vérifie ta connexion.'));
+}
+function addStory() { openStudio('story'); }
 function ago(ts) { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.floor(m / 60)} h`; }
 function openStory(gi, si) {
   const g = stories[gi]; if (!g) return;
   if (si == null) { const seen = seenSet(); si = g.stories.findIndex(s => !seen.has(s.id)); if (si < 0) si = 0; }
-  sv = { gi, si, raf: null };
+  sv = { gi, si, raf: null, paused: false, elapsed: 0, t0: 0 };
   $('story').hidden = false; showStory();
 }
 function stopStoryTimers() { if (sv?.raf) cancelAnimationFrame(sv.raf); if (sv) sv.raf = null; }
+function ppIcon(paused) { return ic(paused ? 'play' : 'pause', 17); }
+function togglePause() {
+  if (!sv) return;
+  const v = $('story-media').querySelector('video');
+  sv.paused = !sv.paused;
+  if (sv.paused) { sv.elapsed += performance.now() - sv.t0; stopStoryTimers(); v?.pause(); curMusic?.pause(); }
+  else { sv.t0 = performance.now(); if (sv.tick) sv.raf = requestAnimationFrame(sv.tick); v?.play().catch(() => {}); curMusic?.play().catch(() => {}); }
+  $('story-top').querySelector('.pp')?.replaceChildren(ppIcon(sv.paused));
+}
 function showStory() {
-  stopStoryTimers();
+  stopStoryTimers(); stopMusic();
   const g = stories[sv.gi], st = g.stories[sv.si];
   markSeen(st.id);
+  sv.paused = false; sv.elapsed = 0; sv.tick = null;
   const bars = g.stories.map((s, i) => h('i', { class: i < sv.si ? 'done' : '' }, h('b')));
   $('story-bars').replaceChildren(...bars);
   const fill = bars[sv.si].firstChild;
   const mineStory = g.user.id === me.id;
   $('story-top').replaceChildren(...[avatar(g.user, 36, false),
     h('div', { class: 'who' }, h('b', { text: mineStory ? 'Ta story' : g.user.name }), h('small', { text: ago(st.created) })),
+    h('button', { class: 'icon-btn pp', 'aria-label': 'Pause / lecture', onclick: togglePause }, ppIcon(false)),
     mineStory ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: deleteStory }, ic('trash', 20)) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closeStory }, ic('close', 22))].filter(Boolean));
   $('story-cap').textContent = st.caption || '';
   const box = $('story-media'); box.replaceChildren();
+  const meta = st.meta || {};
+  const frame = renderFrame({ media: st.media, kind: st.kind, meta: { ...meta, ar: meta.ar || .5625 } });
+  box.append(frame);
+  box.parentNode.querySelectorAll('.music-chip').forEach(n => n.remove());
+  if (meta.music) { $('story').append(musicChip(meta.music, 'spin')); startMusic(meta.music); }
   const myGi = sv.gi, mySi = sv.si;
   const alive = () => sv && sv.gi === myGi && sv.si === mySi;
-  if (st.kind === 'video') {
-    const v = h('video', { src: mu(st.media), autoplay: true, playsinline: true });
+  const v = frame.querySelector('video');
+  if (v) {
+    v.muted = !!meta.music;
     v.ontimeupdate = () => { if (v.duration) fill.style.width = (v.currentTime / v.duration * 100) + '%'; };
     v.onended = () => alive() && nextStory();
     v.onerror = () => { toast('Vidéo indisponible.'); alive() && nextStory(); };
-    box.append(v); v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
   } else {
-    const img = h('img', { src: mu(st.media), alt: 'Story', onerror: () => { toast('Photo indisponible.'); alive() && nextStory(); } });
-    box.append(img);
-    const t0 = performance.now(), D = 5000;
-    const tick = t => { if (!alive()) return; const p = Math.min(1, (t - t0) / D); fill.style.width = p * 100 + '%'; if (p >= 1) nextStory(); else sv.raf = requestAnimationFrame(tick); };
-    sv.raf = requestAnimationFrame(tick);
+    const D = 6000;
+    sv.t0 = performance.now();
+    sv.tick = t => { if (!alive() || sv.paused) return; const p = Math.min(1, (sv.elapsed + t - sv.t0) / D); fill.style.width = p * 100 + '%'; if (p >= 1) nextStory(); else sv.raf = requestAnimationFrame(sv.tick); };
+    sv.raf = requestAnimationFrame(sv.tick);
   }
 }
 function nextStory() {
@@ -1294,22 +1434,58 @@ function prevStory() {
   showStory();
 }
 function closeStory() {
-  stopStoryTimers(); sv = null;
+  stopStoryTimers(); stopMusic(); sv = null;
   $('story').hidden = true; $('story-media').replaceChildren();
+  $('story').querySelectorAll('.music-chip').forEach(n => n.remove());
   renderStories();
 }
 async function deleteStory() {
   const g = stories[sv.gi], st = g.stories[sv.si];
-  $('story-media').querySelector('video')?.pause(); stopStoryTimers();
-  if (!await confirmModal('Supprimer cette story ?', 'Elle disparaîtra pour tout le monde.', 'Supprimer', true)) { showStory(); return; }
+  if (!sv.paused) togglePause();
+  if (!await confirmModal('Supprimer cette story ?', 'Elle disparaîtra pour tout le monde.', 'Supprimer', true)) { if (sv?.paused) togglePause(); return; }
   try { await api('/api/stories/delete', { id: st.id }); } catch (ex) { toast(ex.message); }
   closeStory(); loadStories(true);
 }
+
+/* ================= VISIONNEUSE DE PUBLICATION ================= */
+let pv = null;
+function openPost(p, list, i) { pv = { p, list, i, paused: false }; $('pview').hidden = false; showPost(); }
+function closePost() { stopMusic(); pv = null; $('pview').hidden = true; $('pview-stage').replaceChildren(); }
+function showPost() {
+  stopMusic();
+  const { p, list, i } = pv, po = list[i], meta = po.meta;
+  pv.paused = false;
+  const hasSound = !!meta?.music;
+  $('pview-top').replaceChildren(...[avatar(p, 36, false),
+    h('div', { class: 'who' }, h('b', { text: p.name }), h('small', { text: new Date(po.created).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) })),
+    hasSound ? h('button', { class: 'icon-btn pp', 'aria-label': 'Musique : pause / lecture', onclick: () => { pv.paused = !pv.paused; if (pv.paused) curMusic?.pause(); else curMusic?.play().catch(() => {}); $('pview-top').querySelector('.pp').replaceChildren(ppIcon(pv.paused)); } }, ppIcon(false)) : null,
+    p.isMe ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: () => deletePost(p, po) }, ic('trash', 20)) : null,
+    h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closePost }, ic('close', 22))].filter(Boolean));
+  const stage = $('pview-stage');
+  stage.replaceChildren(meta ? renderFrame({ media: po.media, meta }) : h('img', { class: 'plain', src: mu(po.media), alt: po.caption || 'Publication' }));
+  const foot = [];
+  if (po.caption) foot.push(h('div', { text: po.caption }));
+  if (hasSound) { foot.push(musicChip(meta.music, 'spin')); startMusic(meta.music); }
+  $('pview-foot').replaceChildren(...foot);
+  $('pview-prev').hidden = i === 0; $('pview-next').hidden = i === list.length - 1;
+}
+async function deletePost(p, po) {
+  stopMusic();
+  closePost();
+  if (!await confirmModal('Supprimer cette publication ?', 'Elle disparaîtra de ton profil.', 'Supprimer', true)) return;
+  try { await api('/api/posts/delete', { id: po.id }); refreshProfile(p.username); } catch (ex) { toast(ex.message); }
+}
+$('pview-next').onclick = () => { if (pv && pv.i < pv.list.length - 1) { pv.i++; showPost(); } };
+$('pview-prev').onclick = () => { if (pv && pv.i > 0) { pv.i--; showPost(); } };
+document.addEventListener('keydown', e => {
+  if ($('pview').hidden || !pv) return;
+  if (e.key === 'Escape') closePost(); else if (e.key === 'ArrowRight') $('pview-next').click(); else if (e.key === 'ArrowLeft') $('pview-prev').click();
+});
 $('story-next').onclick = () => sv && nextStory();
 $('story-prev').onclick = () => sv && prevStory();
 document.addEventListener('keydown', e => {
   if ($('story').hidden || !sv) return;
-  if (e.key === 'Escape') closeStory(); else if (e.key === 'ArrowRight') nextStory(); else if (e.key === 'ArrowLeft') prevStory();
+  if (e.key === 'Escape') closeStory(); else if (e.key === 'ArrowRight') nextStory(); else if (e.key === 'ArrowLeft') prevStory(); else if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
 
 /* ================= REELS ================= */
@@ -1392,16 +1568,20 @@ function reelNode(r) {
   } }, ic('trash'), h('span', { text: '' })));
   el.append(mute,
     h('div', { class: 'rl-info' },
-      h('div', { class: 'rl-user', role: 'button', tabindex: '0', onclick: () => openProfile(r.user.username, 'reels'), onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } }, avatar(r.user, 36, false), h('span', { text: r.user.name })),
+      h('div', { class: 'rl-user', role: 'button', tabindex: '0', onclick: () => openProfile(r.user.username, 'reels', r.user), onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } }, avatar(r.user, 36, false), h('span', { text: r.user.name })),
       r.caption ? h('div', { class: 'rl-cap', text: r.caption }) : null),
     act);
   return el;
 }
 function addReel() {
-  pickMedia({ title: 'Nouveau reel', videoOnly: true, maxSec: 60, cap: 200,
+  pickMedia({ title: 'Nouveau reel', videoOnly: true, maxSec: 180, cap: 200,
     publish: (media, caption) => api('/api/reels', { media, caption }),
     done: () => { toast('Reel publié'); loadReels(true); } });
 }
+
+window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.username); }, 4000);
 
 boot();
 })();
