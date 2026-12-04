@@ -439,14 +439,18 @@ async function api(req, env, url) {
     return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
   }
   if (path === '/api/reels/like' && req.method === 'POST') {
+    // 2 allers-retours seulement : (1) le reel existe et personne n'a bloqué personne, (2) on enregistre et on compte d'un coup
     const id = Number(body.id);
-    const r = await db.prepare('SELECT user_id FROM reels WHERE id = ?').bind(id).first();
-    if (!r || await isBlocked(env, me.id, r.user_id)) return err('Reel introuvable.', 404);
-    const had = await db.prepare('SELECT 1 FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).first();
-    if (had) await db.prepare('DELETE FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).run();
-    else await db.prepare('INSERT OR IGNORE INTO reel_likes(reel_id, user_id) VALUES (?,?)').bind(id, me.id).run();
-    const n = await db.prepare('SELECT COUNT(*) AS n FROM reel_likes WHERE reel_id = ?').bind(id).first();
-    return json({ liked: !had, likes: n.n });
+    const r = await db.prepare(`SELECT r.user_id FROM reels r WHERE r.id = ?1 AND ${NOT_BLOCKED('r.user_id')} AND NOT EXISTS(SELECT 1 FROM blocks WHERE blocker = ?2 AND blocked = r.user_id)`).bind(id, me.id).first();
+    if (!r) return err('Reel introuvable.', 404);
+    let like = typeof body.like === 'boolean' ? body.like : null;
+    if (like === null) like = !(await db.prepare('SELECT 1 FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).first());
+    const [w, cnt] = await db.batch([
+      like ? db.prepare('INSERT OR IGNORE INTO reel_likes(reel_id, user_id) VALUES (?,?)').bind(id, me.id) : db.prepare('DELETE FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id),
+      db.prepare('SELECT COUNT(*) AS n FROM reel_likes WHERE reel_id = ?').bind(id),
+    ]);
+    if (like && w.meta.changes && r.user_id !== me.id) { try { await hub(env).notify(r.user_id, 'reel:like', { from: publicUser(me), reel: id }); } catch {} }
+    return json({ liked: like, likes: cnt.results[0].n });
   }
   if (path === '/api/reels/delete' && req.method === 'POST') {
     const r = await db.prepare('SELECT id, media FROM reels WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();

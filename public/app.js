@@ -188,7 +188,9 @@ function showPane(name) {
 }
 document.querySelectorAll('#tabbar button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 
+let prevTab = null;
 function setTab(t) {
+  const was = tab; prevTab = was;
   tab = t;
   app().dataset.tab = t;
   document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === (t === 'settings' ? 'me' : t))));
@@ -208,6 +210,9 @@ function setTab(t) {
   } else if (t === 'reels') {
     showPane('reels'); renderReels();
   } else if (t === 'me') {
+    const pp = $('pane-profile');
+    pp.classList.toggle('back-in', was === 'settings');
+    if (was === 'settings') pp.addEventListener('animationend', () => pp.classList.remove('back-in'), { once: true });
     openProfile(me.username);
   } else if (t === 'settings') {
     renderSettings(); showPane('settings');
@@ -274,6 +279,7 @@ function connect() {
     if (tab === 'me') openProfile(me.username);
   });
   socket.on('typing', ({ from }) => showTyping(from));
+  socket.on('reel:like', ({ from }) => { toast(`❤️ @${from.username} a aimé ton reel`); notify(from, 'a aimé ton reel'); });
   socket.on('mention', ({ from, where }) => toast(`@${from.username} t’a cité dans ${where === 'story' ? 'une story' : 'une publication'}`));
   socket.on('call:incoming', onIncoming);
   socket.on('call:accepted', onAccepted);
@@ -692,10 +698,10 @@ async function startRec() {
   if (!chatId || rec) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('Ce navigateur ne gère pas les vocaux.');
   let stream;
-  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: true } }); }
   catch { return toast('Autorise le micro pour envoyer un vocal.'); }
-  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
-  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
+  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 128000 });
   const chunks = [];
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec = { mr, stream, chunks, to: chatId, start: Date.now(), send: false };
@@ -1333,6 +1339,11 @@ function renderFrame(it, o = {}) {
   frame.append(layers);
   return frame;
 }
+function ambient(host, bg) {
+  let amb = host.querySelector(':scope > .amb');
+  if (!amb) { amb = h('div', { class: 'amb' }); host.prepend(amb); }
+  amb.style.background = bg;
+}
 function closeOverlays() { if (sv) closeStory(); if (pv) closePost(); }
 
 /* --- musique des stories et des publications --- */
@@ -1401,6 +1412,7 @@ function showStory() {
   $('story-cap').textContent = st.caption || '';
   const box = $('story-media'); box.replaceChildren();
   const meta = st.meta || {};
+  ambient($('story'), st.kind === 'image' && st.media ? 'url(' + mu(st.media) + ') center/cover' : (st.media ? BGS[14] : (BGS[meta.bg] || BGS[0])));
   const frame = renderFrame({ media: st.media, kind: st.kind, meta: { ...meta, ar: meta.ar || .5625 } });
   box.append(frame);
   box.parentNode.querySelectorAll('.music-chip').forEach(n => n.remove());
@@ -1461,6 +1473,7 @@ function showPost() {
     hasSound ? h('button', { class: 'icon-btn pp', 'aria-label': 'Musique : pause / lecture', onclick: () => { pv.paused = !pv.paused; if (pv.paused) curMusic?.pause(); else curMusic?.play().catch(() => {}); $('pview-top').querySelector('.pp').replaceChildren(ppIcon(pv.paused)); } }, ppIcon(false)) : null,
     p.isMe ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: () => deletePost(p, po) }, ic('trash', 20)) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closePost }, ic('close', 22))].filter(Boolean));
+  ambient($('pview'), po.media ? 'url(' + mu(po.media) + ') center/cover' : (BGS[meta?.bg] || BGS[0]));
   const stage = $('pview-stage');
   stage.replaceChildren(meta ? renderFrame({ media: po.media, meta }) : h('img', { class: 'plain', src: mu(po.media), alt: po.caption || 'Publication' }));
   const foot = [];
@@ -1542,21 +1555,34 @@ function syncMute() {
   document.querySelectorAll('#pane-reels .rl-mute').forEach(b => b.replaceChildren(ic(reelMuted ? 'volx' : 'vol', 18)));
   document.querySelectorAll('#pane-reels video').forEach(v => { v.muted = reelMuted; });
 }
+function burst(el, e) {
+  const b = el.getBoundingClientRect();
+  const n = h('div', { class: 'burst', style: `left:${e.clientX - b.left}px;top:${e.clientY - b.top}px` }, ic('heart', 96));
+  el.append(n); setTimeout(() => n.remove(), 800);
+}
 function reelNode(r) {
-  const v = h('video', { loop: true, playsinline: true, preload: 'metadata' }); v.dataset.src = mu(r.media); v.muted = reelMuted;
+  const v = h('video', { loop: true, playsinline: true, preload: 'auto', disablepictureinpicture: true, 'x-webkit-airplay': 'deny' }); v.dataset.src = mu(r.media); v.muted = reelMuted;
   const likeBtn = h('button', { 'aria-label': 'J’aime' });
   const paintLike = () => { likeBtn.className = r.liked ? 'liked' : ''; likeBtn.replaceChildren(ic('heart'), h('span', { text: r.likes || '' })); };
   paintLike();
-  const doLike = async () => {
-    try { const d = await api('/api/reels/like', { id: r.id }); r.liked = d.liked; r.likes = d.likes; paintLike(); } catch (ex) { toast(ex.message); }
+  // on change tout de suite à l'écran, puis le serveur confirme (et on revient en arrière en cas d'erreur)
+  let chain = Promise.resolve();
+  const setLike = want => {
+    if (r.liked === want) return;
+    const before = { liked: r.liked, likes: r.likes };
+    r.liked = want; r.likes = Math.max(0, r.likes + (want ? 1 : -1)); paintLike();
+    if (want) toast(`❤️ Tu as aimé le reel de ${r.user.id === me.id ? 'toi' : '@' + r.user.username}`);
+    chain = chain.then(() => api('/api/reels/like', { id: r.id, like: want }))
+      .then(d => { r.liked = d.liked; r.likes = d.likes; paintLike(); })
+      .catch(ex => { r.liked = before.liked; r.likes = before.likes; paintLike(); toast(ex.message); });
   };
-  likeBtn.onclick = e => { e.stopPropagation(); doLike(); };
+  likeBtn.onclick = e => { e.stopPropagation(); setLike(!r.liked); };
   const el = h('div', { class: 'reel' }, v,
     h('div', { class: 'rl-play' }, h('span', {}, ic('play', 30))));
   let tapT;
   el.addEventListener('click', e => {
     if (e.target.closest('button,.rl-user')) return;
-    if (tapT) { clearTimeout(tapT); tapT = null; if (!r.liked) doLike(); return; }
+    if (tapT) { clearTimeout(tapT); tapT = null; burst(el, e); setLike(true); return; }
     tapT = setTimeout(() => { tapT = null; if (v.paused) { v.play().catch(() => {}); el.classList.remove('paused'); } else { v.pause(); el.classList.add('paused'); } }, 250);
   });
   const mute = h('button', { class: 'rl-mute', 'aria-label': 'Son', onclick: e => { e.stopPropagation(); reelMuted = !reelMuted; syncMute(); } }, ic(reelMuted ? 'volx' : 'vol', 18));
@@ -1580,6 +1606,8 @@ function addReel() {
 }
 
 window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
+['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.username); }, 4000);
 
