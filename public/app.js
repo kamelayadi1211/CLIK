@@ -2,6 +2,11 @@
 (() => {
 const $ = id => document.getElementById(id);
 const PALETTE = ['#2438ff', '#0b0b0f', '#ff3b30', '#14a660', '#ff8a00', '#7a5cff', '#00a3c4', '#d6337a'];
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
 
 /* ---------- petits outils ---------- */
 function h(tag, props = {}, ...kids) {
@@ -17,25 +22,40 @@ function h(tag, props = {}, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
 }
-const svg = (inner, cls = '') => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  s.setAttribute('viewBox', '0 0 24 24'); if (cls) s.setAttribute('class', cls);
-  s.innerHTML = inner; return s; // contenu fixe, jamais de données utilisateur
-};
-const ICON = {
+const ICONS = {
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/>',
+  back: '<path d="m15 5-7 7 7 7"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  msg: '<path d="M4 5h16v11H9l-5 4z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  block: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
 };
-function colorFor(username) {
-  let n = 0; for (const ch of username) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
-  return PALETTE[n % PALETTE.length];
+const FILLED = {
+  play: '<path d="M7 4v16l13-8z"/>',
+  pause: '<path d="M7 4h4v16H7zM13 4h4v16h-4z"/>',
+  dots: '<circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/>',
+};
+function ic(name, size = 20) {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', size); s.setAttribute('height', size);
+  if (FILLED[name]) { s.setAttribute('fill', 'currentColor'); s.innerHTML = FILLED[name]; }
+  else {
+    s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2');
+    s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.innerHTML = ICONS[name];
+  }
+  return s; // contenu fixe, jamais de données utilisateur
 }
-function initials(name) {
-  return name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
-}
+const colorFor = u => { let n = 0; for (const ch of u) n = (n * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[n % PALETTE.length]; };
+const initials = name => name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
+const mu = id => '/api/media/' + id;
 function avatar(user, size = 46, withStatus = true) {
-  const el = h('div', { class: 'av' + (withStatus && online.has(user.id) ? ' online' : ''), style: `--s:${size}px;background:${colorFor(user.username)}`, 'data-uid': user.id },
-    initials(user.name), withStatus ? h('span', { class: 'on' }) : null);
+  const el = h('div', { class: 'av' + (withStatus && online.has(user.id) ? ' online' : ''), style: `--s:${size}px;background:${colorFor(user.username)}`, 'data-uid': user.id });
+  el.append(initials(user.name));
+  if (user.avatar) el.append(h('img', { src: mu(user.avatar), alt: '', onerror: e => e.target.remove() }));
+  if (withStatus) el.append(h('span', { class: 'on' }));
   return el;
 }
 const fmtTime = ts => new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
@@ -55,16 +75,18 @@ function fmtDay(ts) {
   return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 const fmtDur = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}`;
+const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const parse = m => { try { return JSON.parse(m.body) || {}; } catch { return {}; } };
 function callText(m, mine) {
-  let c; try { c = JSON.parse(m.body); } catch { c = {}; }
+  const c = parse(m);
   const kind = c.kind === 'video' ? 'vidéo' : 'audio';
   if (c.status === 'done') return { text: `Appel ${kind} · ${fmtDur(c.dur)}`, missed: false, kind: c.kind };
-  if (c.status === 'declined') return { text: mine ? `Appel ${kind} refusé` : `Appel ${kind} refusé`, missed: !mine, kind: c.kind };
+  if (c.status === 'declined') return { text: `Appel ${kind} refusé`, missed: !mine, kind: c.kind };
   if (c.status === 'cancelled') return { text: mine ? `Appel ${kind} annulé` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
   return { text: mine ? `Appel ${kind} sans réponse` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
 }
 async function api(path, body) {
-  const res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const res = await fetch(path, body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Erreur réseau.'), data, { status: res.status });
   return data;
@@ -72,14 +94,22 @@ async function api(path, body) {
 let toastT;
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2800);
+  clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3000);
 }
 
 /* ---------- état ---------- */
-let me = null, socket = null, active = null;
+let me = null, socket = null;
+let tab = 'messages';
+let chatId = null;          // discussion ouverte
+let profileFrom = null;     // 'chat' si le profil a été ouvert depuis une discussion
+let discoverUser = null;    // profil ouvert dans « Découvrir »
+let selId = null;           // message dont la barre d'actions est ouverte
 const online = new Set();
 const convos = new Map();   // id -> { user, last, unread }
 const threads = new Map();  // id -> [messages]
+const hasMore = new Map();
+const iBlocked = new Map(); // id -> true si je l'ai bloqué
+const app = () => $('app');
 
 /* ================= AUTH ================= */
 let mode = 'login';
@@ -103,7 +133,6 @@ $('pw-toggle').onclick = () => {
   $('pw-toggle').textContent = show ? 'Cacher' : 'Voir';
 };
 $('in-username').addEventListener('input', e => { e.target.value = e.target.value.replace(/[^a-zA-Z0-9._]/g, '').toLowerCase(); });
-
 $('auth-form').onsubmit = async e => {
   e.preventDefault();
   const btn = $('auth-submit'), err = $('auth-error');
@@ -125,28 +154,52 @@ $('auth-form').onsubmit = async e => {
 
 /* ================= ENTRÉE ================= */
 async function boot() {
-  try { const { user } = await api('/api/me'); enter(user); }
+  try { const { user, bio } = await api('/api/me'); enter({ ...user, bio }); }
   catch { $('auth').hidden = false; setMode('login'); }
 }
 async function enter(user) {
   me = user;
-  $('auth').hidden = true; $('app').hidden = false;
-  $('me-btn').replaceChildren(avatar(me, 36, false));
-  $('me-name').textContent = me.name; $('me-user').textContent = '@' + me.username;
+  $('auth').hidden = true; app().hidden = false;
+  refreshMeIcon();
   connect();
   await loadConvos();
+  setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
 }
+function refreshMeIcon() { $('tab-me-ico').replaceChildren(avatar(me, 26, false)); }
+const isDesktop = () => matchMedia('(min-width:821px)').matches;
 
-$('me-btn').onclick = e => {
-  e.stopPropagation();
-  const m = $('me-menu'); m.hidden = !m.hidden; $('me-btn').setAttribute('aria-expanded', !m.hidden);
-};
-document.addEventListener('click', e => { if (!$('me-menu').contains(e.target)) $('me-menu').hidden = true; });
-$('logout').onclick = async () => { try { await api('/api/logout', {}); } catch {} location.reload(); };
+/* ================= NAVIGATION ================= */
+function showPane(name) {
+  ['empty', 'chat', 'profile', 'settings'].forEach(n => { $('pane-' + n).hidden = n !== name; });
+  const detail = (name === 'chat' || name === 'profile') && (tab === 'messages' || tab === 'discover');
+  app().dataset.view = detail ? 'detail' : 'list';
+}
+document.querySelectorAll('#tabbar button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+function setTab(t) {
+  tab = t;
+  app().dataset.tab = t;
+  document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === t)));
+  $('search').value = ''; selId = null;
+  if (t === 'messages') {
+    $('side-title').textContent = 'Messages'; $('search').placeholder = 'Chercher une discussion';
+    renderList();
+    if (chatId && isDesktop()) showPane('chat');
+    else { $('empty-text').textContent = 'Choisis une discussion pour commencer.'; showPane('empty'); app().dataset.view = 'list'; }
+  } else if (t === 'discover') {
+    $('side-title').textContent = 'Découvrir'; $('search').placeholder = 'Chercher un pseudo ou un nom';
+    renderDiscover('');
+    if (discoverUser && isDesktop()) openProfile(discoverUser);
+    else { $('empty-text').textContent = 'Cherche quelqu’un pour voir son profil.'; showPane('empty'); app().dataset.view = 'list'; }
+  } else if (t === 'me') {
+    openProfile(me.username);
+  } else if (t === 'settings') {
+    renderSettings(); showPane('settings');
+  }
+}
 
 /* ================= TEMPS RÉEL ================= */
-// connexion temps réel (WebSocket) avec reconnexion automatique
 function createSocket() {
   const handlers = {}, acks = new Map(), queue = [];
   let ws, seq = 0, retry = 0, pingT;
@@ -175,7 +228,6 @@ function createSocket() {
     },
   };
 }
-
 function connect() {
   socket = createSocket();
   socket.on('presence:list', ids => { online.clear(); ids.forEach(id => online.add(id)); refreshPresence(); });
@@ -183,7 +235,28 @@ function connect() {
   socket.on('msg:new', onMessage);
   socket.on('msg:read', ({ by }) => {
     (threads.get(by) || []).forEach(m => { if (m.sender === me.id) m.read = 1; });
-    if (active === by) renderReceipt();
+    if (chatId === by) renderReceipt();
+  });
+  socket.on('msg:deleted', ({ id }) => {
+    for (const [pid, list] of threads) {
+      const m = list.find(x => x.id === id); if (!m) continue;
+      m.deleted = 1; m.body = ''; m.react = null;
+      if (convos.get(pid)?.last?.id === id) convos.get(pid).last = { ...convos.get(pid).last, deleted: 1, body: '' };
+      if (chatId === pid) renderThread(true);
+    }
+    for (const c of convos.values()) if (c.last?.id === id) { c.last = { ...c.last, deleted: 1, body: '' }; }
+    if (tab === 'messages') renderList();
+  });
+  socket.on('msg:react', ({ id, react }) => {
+    for (const [pid, list] of threads) {
+      const m = list.find(x => x.id === id); if (!m) continue;
+      m.react = react;
+      if (chatId === pid) renderThread(true);
+    }
+  });
+  socket.on('follow', ({ from }) => {
+    toast(`@${from.username} s’est abonné à toi`);
+    if (tab === 'me') openProfile(me.username);
   });
   socket.on('typing', ({ from }) => showTyping(from));
   socket.on('call:incoming', onIncoming);
@@ -192,139 +265,250 @@ function connect() {
   socket.on('call:ended', onEnded);
   socket.on('rtc:signal', onSignal);
 }
-
 function refreshPresence() {
   document.querySelectorAll('.av[data-uid]').forEach(el => el.classList.toggle('online', online.has(+el.dataset.uid)));
-  if (active) renderPeerStatus();
+  if (chatId) renderPeerStatus();
 }
 
-/* ================= CONVERSATIONS ================= */
+/* ================= LISTE DES DISCUSSIONS ================= */
 async function loadConvos() {
   const { conversations } = await api('/api/conversations');
   convos.clear();
   conversations.forEach(c => convos.set(c.user.id, c));
-  renderList();
 }
-function sortedConvos() { return [...convos.values()].sort((a, b) => (b.last?.id || 0) - (a.last?.id || 0)); }
-function updateTitle() {
+const sortedConvos = () => [...convos.values()].sort((a, b) => (b.last?.id || 0) - (a.last?.id || 0));
+function updateBadges() {
   const n = [...convos.values()].reduce((s, c) => s + (c.unread || 0), 0);
   document.title = n ? `(${n}) Clik` : 'Clik';
+  const b = $('tab-badge'); b.hidden = !n; b.textContent = n > 99 ? '99+' : n;
 }
-
 function previewOf(c) {
   const m = c.last; if (!m) return 'Nouvelle discussion';
-  if (m.kind === 'call') return callText(m, m.sender === me.id).text;
-  return (m.sender === me.id ? 'Toi : ' : '') + m.body;
+  const mine = m.sender === me.id;
+  if (m.deleted) return 'Message supprimé';
+  if (m.kind === 'call') return callText(m, mine).text;
+  const pre = mine ? 'Toi : ' : '';
+  if (m.kind === 'image') return pre + 'Photo';
+  if (m.kind === 'voice') return pre + 'Message vocal · ' + fmtClock(parse(m).dur || 0);
+  return pre + m.body;
 }
-
-let searchTerm = '', searchSeq = 0;
-function renderList(results) {
-  const list = $('list');
-  if (results) {
-    $('side-label').textContent = 'Résultats';
-    list.replaceChildren(...(results.length ? results.map(u => h('button', { class: 'row', onclick: () => { clearSearch(); openChat(u.id, u); } },
-      avatar(u),
-      h('div', { class: 'row-main' }, h('div', { class: 'row-name', text: u.name }), h('div', { class: 'row-sub', text: '@' + u.username }))))
-      : [h('p', { class: 'empty-list', text: `Personne avec le pseudo « ${searchTerm} ».` })]));
-    return;
-  }
+function renderList() {
+  if (tab !== 'messages') return;
+  const q = $('search').value.trim().toLowerCase().replace(/^@/, '');
   $('side-label').textContent = 'Discussions';
-  const items = sortedConvos();
-  list.replaceChildren(...(items.length ? items.map(c => h('button', { class: 'row', 'aria-current': String(active === c.user.id), onclick: () => openChat(c.user.id) },
-    avatar(c.user),
-    h('div', { class: 'row-main' },
-      h('div', { class: 'row-top' }, h('span', { class: 'row-name', text: c.user.name }), c.last ? h('span', { class: 'row-time', text: fmtShort(c.last.created) }) : null),
-      h('div', { class: 'row-sub' + (c.unread ? ' strong' : ''), text: previewOf(c) })),
-    c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null))
-    : [h('p', { class: 'empty-list', text: 'Aucune discussion pour l’instant. Cherche le pseudo d’un pote pour lui écrire.' })]));
-  updateTitle();
+  const items = sortedConvos().filter(c => !q || (c.user.name + ' ' + c.user.username).toLowerCase().includes(q));
+  const list = $('list');
+  if (!items.length) {
+    list.replaceChildren(h('div', { class: 'hint-box' },
+      h('p', { text: q ? 'Aucune discussion avec ce nom.' : 'Aucune discussion pour l’instant.' }),
+      h('button', { class: 'btn-small primary', text: 'Trouver quelqu’un', onclick: () => setTab('discover') })));
+  } else {
+    list.replaceChildren(...items.map(c => h('button', { class: 'row', 'aria-current': String(chatId === c.user.id), onclick: () => openChat(c.user.id) },
+      avatar(c.user),
+      h('div', { class: 'row-main' },
+        h('div', { class: 'row-top' }, h('span', { class: 'row-name', text: c.user.name }), c.last ? h('span', { class: 'row-time', text: fmtShort(c.last.created) }) : null),
+        h('div', { class: 'row-sub' + (c.unread ? ' strong' : ''), text: previewOf(c) })),
+      c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null)));
+  }
+  updateBadges();
 }
 
-$('search').addEventListener('input', async e => {
-  searchTerm = e.target.value.trim().replace(/^@/, '');
-  if (!searchTerm) return renderList();
-  const seq = ++searchSeq;
+/* ================= DÉCOUVRIR ================= */
+let searchSeq = 0, searchT;
+async function renderDiscover(q) {
+  const list = $('list'), seq = ++searchSeq;
+  q = q.trim().replace(/^@/, '');
+  $('side-label').textContent = q ? 'Résultats' : 'Suggestions';
   try {
-    const { users } = await api('/api/users?q=' + encodeURIComponent(searchTerm));
-    if (seq === searchSeq) renderList(users);
-  } catch {}
+    const { users } = await api(q ? '/api/users?q=' + encodeURIComponent(q) : '/api/suggestions');
+    if (seq !== searchSeq || tab !== 'discover') return;
+    list.replaceChildren(...(users.length ? users.map(personRow) : [h('p', { class: 'hint-box', text: q ? `Personne avec « ${q} ».` : 'Personne à suggérer pour l’instant. Invite tes amis sur Clik !' })]));
+  } catch (ex) { if (seq === searchSeq) list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
+}
+function personRow(u, onClick) {
+  return h('div', { class: 'prow click', role: 'button', tabindex: '0', onclick: () => (onClick ? onClick(u) : (discoverUser = u.username, openProfile(u.username))),
+    onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
+    avatar(u), h('div', { class: 'row-main' }, h('div', { class: 'row-name', text: u.name }), h('div', { class: 'row-sub', text: '@' + u.username })));
+}
+$('search').addEventListener('input', e => {
+  if (tab === 'messages') return renderList();
+  if (tab === 'discover') { clearTimeout(searchT); searchT = setTimeout(() => renderDiscover(e.target.value), 200); }
 });
-function clearSearch() { $('search').value = ''; searchTerm = ''; renderList(); }
 
 /* ================= DISCUSSION ================= */
-async function openChat(id, userHint) {
-  active = id;
+async function openChat(id, hint) {
+  if (tab !== 'messages') { tab = 'messages'; app().dataset.tab = 'messages'; document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === 'messages'))); $('side-title').textContent = 'Messages'; $('search').placeholder = 'Chercher une discussion'; $('search').value = ''; }
+  chatId = id; selId = null;
   const c = convos.get(id);
-  const user = c?.user || userHint;
-  $('chat-empty').hidden = true; $('chat-main').hidden = false;
-  $('app').dataset.view = 'chat';
+  const user = c?.user || hint;
+  showPane('chat');
   if (user) renderPeer(user);
   $('msgs').replaceChildren();
+  $('composer').hidden = false; $('recorder').hidden = true; $('blocked-note').hidden = true;
   renderList();
   try {
     const data = await api('/api/messages/' + id);
-    if (active !== id) return;
-    threads.set(id, data.messages);
+    if (chatId !== id) return;
+    threads.set(id, data.messages); hasMore.set(id, data.more);
+    iBlocked.set(id, data.blocked);
     if (!convos.has(id)) convos.set(id, { user: data.user, last: null, unread: 0 });
-    convos.get(id).unread = 0;
-    renderPeer(data.user); renderThread(); renderList();
+    convos.get(id).unread = 0; convos.get(id).user = data.user;
+    renderPeer(data.user); renderThread(); renderList(); applyBlockedUI();
   } catch (ex) { toast(ex.message); }
-  if (matchMedia('(min-width:821px)').matches) $('text').focus();
+  if (isDesktop()) $('text').focus();
 }
-$('back').onclick = () => { $('app').dataset.view = 'list'; active = null; renderList(); };
+$('back').onclick = () => { chatId = null; stopRec(false); renderList(); $('empty-text').textContent = 'Choisis une discussion pour commencer.'; showPane('empty'); app().dataset.view = 'list'; };
+$('peer').onclick = () => { const u = convos.get(chatId)?.user; if (u) openProfile(u.username, 'chat'); };
+
+function applyBlockedUI() {
+  const b = !!iBlocked.get(chatId);
+  $('composer').hidden = b; $('blocked-note').hidden = !b;
+  $('call-audio').disabled = b; $('call-video').disabled = b;
+}
+$('unblock-inline').onclick = async () => {
+  try { await api('/api/unblock', { id: chatId }); iBlocked.set(chatId, false); applyBlockedUI(); toast('Débloqué'); } catch (ex) { toast(ex.message); }
+};
 
 function renderPeer(user) {
-  $('peer').replaceChildren(avatar(user, 40), h('div', { style: 'min-width:0' }, h('b', { text: user.name }), h('span', { class: 'mono', id: 'peer-status' })));
+  $('peer').replaceChildren(avatar(user, 40), h('div', {}, h('b', { text: user.name }), h('span', { class: 'mono', id: 'peer-status' })));
   renderPeerStatus();
 }
 function renderPeerStatus() {
   const s = $('peer-status'); if (!s) return;
-  const user = convos.get(active)?.user; if (!user) return;
-  const on = online.has(active);
+  const user = convos.get(chatId)?.user; if (!user) return;
+  const on = online.has(chatId);
   s.textContent = on ? '● en ligne' : '@' + user.username;
   s.classList.toggle('live', on);
 }
 
+/* messages */
+function voiceBars(seed, n = 28) {
+  let x = 0; for (const ch of String(seed)) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
+  return Array.from({ length: n }, () => { x = (x * 1664525 + 1013904223) >>> 0; return 5 + (x >>> 24) / 255 * 22; });
+}
+let curAudio = null;
+function setVoiceUI(a) {
+  if (!a?.ui) return;
+  const { btn, bars, dur, total } = a.ui;
+  btn.replaceChildren(ic(a.paused ? 'play' : 'pause', 15));
+  const p = a.duration ? a.currentTime / a.duration : 0;
+  bars.forEach((b, i) => b.classList.toggle('on', i / bars.length < p));
+  dur.textContent = fmtClock(a.paused && a.currentTime === 0 ? total : Math.max(0, (a.duration || total) - a.currentTime));
+}
+function playVoice(m, ui) {
+  const b = parse(m);
+  if (curAudio && curAudio.mid === m.id) { curAudio.ui = ui; curAudio.paused ? curAudio.play().catch(() => {}) : curAudio.pause(); return; }
+  if (curAudio) { curAudio.pause(); curAudio.currentTime = 0; setVoiceUI(curAudio); }
+  const a = new Audio(mu(b.id)); a.mid = m.id; a.ui = ui; curAudio = a;
+  a.ontimeupdate = a.onplay = a.onpause = () => setVoiceUI(a);
+  a.onended = () => { a.currentTime = 0; setVoiceUI(a); };
+  a.play().catch(() => toast('Lecture impossible.'));
+}
+
+function reactChips(m) {
+  let r = {}; try { r = JSON.parse(m.react || '{}'); } catch {}
+  const counts = {}; Object.values(r).forEach(e => { counts[e] = (counts[e] || 0) + 1; });
+  const entries = Object.entries(counts);
+  if (!entries.length) return null;
+  return h('div', { class: 'reacts' }, entries.map(([e, n]) => h('button', { class: 'chip', title: 'Réagir', onclick: () => react(m, e) }, n > 1 ? `${e} ${n}` : e)));
+}
+async function react(m, emoji) {
+  selId = null;
+  try { await api('/api/messages/react', { id: m.id, emoji }); } catch (ex) { toast(ex.message); }
+}
+async function unsend(m) {
+  selId = null;
+  try { await api('/api/messages/delete', { id: m.id }); } catch (ex) { toast(ex.message); }
+}
+
+function rowNode(m, prev) {
+  const mine = m.sender === me.id;
+  const gap = prev && prev.kind !== 'call' && prev.sender !== m.sender;
+  const hasReact = !!reactChips(m);
+  const row = h('div', { class: `mrow ${mine ? 'me' : 'them'}${gap ? ' gap' : ''}${hasReact ? ' has-react' : ''}${selId === m.id ? ' sel' : ''}`, 'data-id': m.id });
+  let bubble;
+  const side = mine ? 'me' : 'them';
+  if (m.deleted) bubble = h('div', { class: `bubble deleted ${side}`, text: 'Message supprimé' });
+  else if (m.kind === 'image') {
+    const b = parse(m), src = m.local || mu(b.id);
+    bubble = h('div', { class: `bubble image ${side}${m.pending ? ' pending-img' : ''}` },
+      h('button', { 'aria-label': 'Agrandir la photo', onclick: () => openLightbox(src) },
+        h('img', { src, alt: 'Photo', loading: 'lazy', width: b.w || null, height: b.h || null })));
+  } else if (m.kind === 'voice') {
+    const b = parse(m), bars = voiceBars(b.id || m.id).map(v => h('i', { style: `height:${v}px` }));
+    const btn = h('button', { class: 'vplay', 'aria-label': 'Écouter' });
+    const dur = h('span', { class: 'vdur', text: fmtClock(b.dur || 0) });
+    const ui = { btn, bars, dur, total: b.dur || 0 };
+    btn.append(ic('play', 15));
+    btn.onclick = () => { if (!m.pending) playVoice(m, ui); };
+    if (curAudio?.mid === m.id) { curAudio.ui = ui; setVoiceUI(curAudio); }
+    bubble = h('div', { class: `bubble voice ${side}` }, h('div', { class: 'voice' }, btn, h('div', { class: 'vbars' }, bars), dur));
+  } else {
+    bubble = h('div', { class: `bubble ${side}${m.pending ? ' pending' : ''}`, title: fmtTime(m.created), text: m.body });
+  }
+  const line = h('div', { class: 'mline' }, bubble);
+  if (!m.deleted && !m.pending) {
+    line.append(h('button', { class: 'more', 'aria-label': 'Actions', onclick: e => { e.stopPropagation(); selId = selId === m.id ? null : m.id; renderThread(true); } }, ic('dots', 16)));
+    row.ondblclick = () => react(m, '❤️');
+  }
+  row.append(line);
+  if (selId === m.id && !m.deleted) {
+    let mineReact; try { mineReact = JSON.parse(m.react || '{}')[me.id]; } catch {}
+    const tools = h('div', { class: 'tools' }, REACTIONS.map(e => h('button', { class: mineReact === e ? 'on' : '', 'aria-label': 'Réagir ' + e, onclick: () => react(m, e) }, e)));
+    if (mine) tools.append(h('span', { class: 'sep' }), h('button', { class: 'del', 'aria-label': 'Supprimer pour tous', title: 'Supprimer pour tous', onclick: () => unsend(m) }, ic('trash', 18)));
+    row.append(tools);
+  }
+  const chips = reactChips(m); if (chips) row.append(chips);
+  return row;
+}
 function messageNodes(m, prev) {
   const nodes = [];
   if (!prev || new Date(prev.created).toDateString() !== new Date(m.created).toDateString()) nodes.push(h('div', { class: 'day', text: fmtDay(m.created) }));
   const mine = m.sender === me.id;
   if (m.kind === 'call') {
     const c = callText(m, mine);
-    nodes.push(h('div', { class: 'callmsg' + (c.missed ? ' missed' : '') }, svg(ICON[c.kind === 'video' ? 'video' : 'phone']), h('span', { text: c.text }), h('time', { text: fmtTime(m.created) })));
+    nodes.push(h('div', { class: 'callmsg' + (c.missed ? ' missed' : '') }, ic(c.kind === 'video' ? 'video' : 'phone', 15), h('span', { text: c.text }), h('time', { text: fmtTime(m.created) })));
     return nodes;
   }
-  const gap = prev && prev.kind !== 'call' && prev.sender !== m.sender;
-  const b = h('div', { class: `bubble ${mine ? 'me' : 'them'}${gap ? ' gap' : ''}${m.pending ? ' pending' : ''}`, title: fmtTime(m.created), text: m.body, 'data-id': m.id });
-  nodes.push(b);
+  nodes.push(rowNode(m, prev));
   return nodes;
 }
-function renderThread() {
-  const list = threads.get(active) || [];
-  const box = $('msgs');
+function renderThread(keep) {
+  const list = threads.get(chatId) || [];
+  const box = $('msgs'), top = box.scrollTop;
   const frag = [];
+  if (hasMore.get(chatId)) frag.push(h('button', { class: 'btn-small older', text: 'Messages précédents', onclick: loadOlder }));
   list.forEach((m, i) => frag.push(...messageNodes(m, list[i - 1])));
   box.replaceChildren(...frag);
   renderReceipt();
-  box.scrollTop = box.scrollHeight;
+  box.scrollTop = keep ? top : box.scrollHeight;
 }
-// heure + « Lu » sous le dernier message du groupe
+async function loadOlder() {
+  const list = threads.get(chatId); if (!list?.length) return;
+  const first = list.find(m => typeof m.id === 'number'); if (!first) return;
+  try {
+    const data = await api(`/api/messages/${chatId}?before=${first.id}`);
+    list.unshift(...data.messages); hasMore.set(chatId, data.more);
+    const box = $('msgs'), prevH = box.scrollHeight;
+    renderThread(true); box.scrollTop = box.scrollHeight - prevH;
+  } catch (ex) { toast(ex.message); }
+}
 function renderReceipt() {
   const box = $('msgs');
   box.querySelectorAll('.meta').forEach(n => n.remove());
-  const list = threads.get(active) || [];
+  const list = threads.get(chatId) || [];
   const last = list[list.length - 1];
-  if (!last || last.kind === 'call') return;
+  if (!last || last.kind === 'call' || last.deleted) return;
   const mine = last.sender === me.id;
   const txt = fmtTime(last.created) + (mine ? (last.pending ? ' · envoi…' : last.read ? ' · Lu' : ' · Envoyé') : '');
-  const typing = box.querySelector('.typing');
   const meta = h('div', { class: 'meta ' + (mine ? 'me' : 'them'), text: txt });
+  const typing = box.querySelector('.typing');
   typing ? box.insertBefore(meta, typing) : box.append(meta);
 }
 function appendMessage(m) {
-  const list = threads.get(active) || [];
+  const list = threads.get(chatId) || [];
   const box = $('msgs');
-  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
   box.querySelector('.typing')?.remove();
   messageNodes(m, list[list.length - 2]).forEach(n => box.append(n));
   renderReceipt();
@@ -335,62 +519,75 @@ function onMessage(m) {
   const mine = m.sender === me.id;
   const pid = mine ? m.recipient : m.sender;
   const other = mine ? m.to : m.from;
-  const clean = { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, body: m.body, created: m.created, read: m.read };
+  const clean = { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, body: m.body, created: m.created, read: m.read, deleted: m.deleted || 0, react: m.react || null };
   if (!convos.has(pid)) convos.set(pid, { user: other, last: null, unread: 0 });
   const c = convos.get(pid);
-  c.last = clean;
+  c.last = clean; if (other) c.user = other;
   if (threads.has(pid)) {
     const list = threads.get(pid);
-    const pendingIdx = mine && m.kind === 'text' ? list.findIndex(x => x.pending && x.body === m.body) : -1;
-    if (pendingIdx >= 0) {
-      list[pendingIdx] = clean;
-      if (active === pid) { const el = $('msgs').querySelector(`.bubble.pending[data-id="${list[pendingIdx].tmp || ''}"]`) || $('msgs').querySelector('.bubble.pending'); if (el) { el.classList.remove('pending'); el.dataset.id = m.id; } renderReceipt(); }
+    const pi = mine && m.kind !== 'call' ? list.findIndex(x => x.pending && x.kind === m.kind && (m.kind !== 'text' || x.body === m.body)) : -1;
+    if (pi >= 0) {
+      clean.local = list[pi].local; list[pi] = clean;
+      if (chatId === pid) renderThread(true);
     } else if (!list.some(x => x.id === m.id)) {
       list.push(clean);
-      if (active === pid) appendMessage(clean);
+      if (chatId === pid) appendMessage(clean);
     }
   }
-  if (active === pid && !document.hidden) { if (!mine) socket.emit('msg:read', { from: pid }); }
-  else if (!mine) { c.unread = (c.unread || 0) + 1; if (m.kind === 'text') ping(); }
-  if (!searchTerm) renderList();
+  if (chatId === pid && !document.hidden) { if (!mine) socket.emit('msg:read', { from: pid }); }
+  else if (!mine) {
+    c.unread = (c.unread || 0) + 1;
+    if (m.kind !== 'call') { ping(); notify(other, previewOf({ last: clean })); }
+  }
+  if (tab === 'messages') renderList(); else updateBadges();
 }
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && active && convos.get(active)?.unread) { convos.get(active).unread = 0; socket.emit('msg:read', { from: active }); renderList(); }
+  if (!document.hidden && chatId && convos.get(chatId)?.unread) { convos.get(chatId).unread = 0; socket.emit('msg:read', { from: chatId }); renderList(); }
 });
+function notify(user, body) {
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try { new Notification(user?.name || 'Clik', { body, icon: '/icon.svg' }); } catch {}
+}
 
-/* envoi */
+/* envoi de texte */
 const text = $('text');
+function syncComposer() {
+  const has = !!text.value.trim();
+  $('send').hidden = !has; $('mic').hidden = has;
+}
 text.addEventListener('input', () => {
-  $('send').disabled = !text.value.trim();
+  syncComposer();
   const n = Date.now();
-  if (active && n - (text._t || 0) > 2000) { text._t = n; socket.emit('typing', { to: active }); }
+  if (chatId && n - (text._t || 0) > 2000) { text._t = n; socket.emit('typing', { to: chatId }); }
 });
+function addPending(m) {
+  const to = m.recipient;
+  (threads.get(to) || threads.set(to, []).get(to)).push(m);
+  if (chatId === to) appendMessage(m);
+}
+function dropPending(m, why) {
+  const list = threads.get(m.recipient); const i = list ? list.indexOf(m) : -1;
+  if (i >= 0) list.splice(i, 1);
+  if (chatId === m.recipient) renderThread(true);
+  if (why) toast(why);
+}
 $('composer').onsubmit = e => {
   e.preventDefault();
   const body = text.value.trim();
-  if (!body || !active) return;
-  const tmp = 'tmp' + Date.now();
-  const m = { id: tmp, tmp, sender: me.id, recipient: active, kind: 'text', body, created: Date.now(), read: 0, pending: true };
-  (threads.get(active) || threads.set(active, []).get(active)).push(m);
-  appendMessage(m);
-  text.value = ''; $('send').disabled = true;
-  const to = active;
-  socket.emit('msg:send', { to, body }, res => {
-    if (res?.error) {
-      toast(res.error);
-      const list = threads.get(to); const i = list.indexOf(m); if (i >= 0) list.splice(i, 1);
-      if (active === to) renderThread();
-    }
-  });
+  if (!body || !chatId) return;
+  const m = { id: 'tmp' + Date.now(), sender: me.id, recipient: chatId, kind: 'text', body, created: Date.now(), read: 0, pending: true };
+  addPending(m);
+  text.value = ''; syncComposer();
+  socket.emit('msg:send', { to: m.recipient, body }, res => { if (res?.error) dropPending(m, res.error); });
 };
 
 /* indicateur « écrit… » */
 const typingTimers = new Map();
 function showTyping(from) {
-  if (active !== from) return;
+  if (chatId !== from) return;
   const box = $('msgs');
   if (!box.querySelector('.typing')) {
-    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 200;
     box.append(h('div', { class: 'typing' }, h('i'), h('i'), h('i')));
     if (nearBottom) box.scrollTop = box.scrollHeight;
   }
@@ -398,17 +595,349 @@ function showTyping(from) {
   typingTimers.set(from, setTimeout(() => box.querySelector('.typing')?.remove(), 3500));
 }
 
+/* ================= PHOTOS ================= */
+async function processImage(file, { max = 1280, square = 0 } = {}) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  let sw = bmp.width, sh = bmp.height, sx = 0, sy = 0, w, hh;
+  if (square) { const s = Math.min(sw, sh); sx = (sw - s) / 2; sy = (sh - s) / 2; sw = sh = s; w = hh = Math.min(square, s); }
+  else { const k = Math.min(1, max / Math.max(sw, sh)); w = Math.round(sw * k); hh = Math.round(sh * k); }
+  const cv = document.createElement('canvas'); cv.width = w; cv.height = hh;
+  const ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, hh);
+  ctx.drawImage(bmp, sx, sy, sw, sh, 0, 0, w, hh);
+  let blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .82));
+  if (blob && blob.size > 1.4e6) blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .6));
+  if (!blob) throw new Error('image');
+  return { blob, w, h: hh };
+}
+async function uploadMedia(blob) {
+  const res = await fetch('/api/media', { method: 'POST', headers: { 'Content-Type': blob.type }, body: blob });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Envoi impossible.');
+  return data;
+}
+$('attach').onclick = () => $('photo-input').click();
+$('photo-input').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (f && chatId) sendPhoto(f);
+};
+async function sendPhoto(file) {
+  const to = chatId;
+  let p; try { p = await processImage(file); } catch { return toast('Photo illisible. Essaie une image JPEG ou PNG.'); }
+  const m = { id: 'tmp' + Date.now(), sender: me.id, recipient: to, kind: 'image', body: JSON.stringify({ id: '', w: p.w, h: p.h }), created: Date.now(), read: 0, pending: true, local: URL.createObjectURL(p.blob) };
+  addPending(m);
+  try {
+    const { id } = await uploadMedia(p.blob);
+    socket.emit('msg:send', { to, kind: 'image', body: JSON.stringify({ id, w: p.w, h: p.h }) }, res => { if (res?.error) dropPending(m, res.error); });
+  } catch (ex) { dropPending(m, ex.message); }
+}
+
+/* visionneuse */
+function openLightbox(src, caption) {
+  $('lb-img').src = src; $('lb-cap').replaceChildren(...(caption ? [caption] : []));
+  $('lightbox').hidden = false;
+}
+function closeLightbox() { $('lightbox').hidden = true; $('lb-img').removeAttribute('src'); }
+$('lb-close').onclick = closeLightbox;
+$('lightbox').addEventListener('click', e => { if (e.target === $('lightbox')) closeLightbox(); });
+
+/* ================= VOCAUX ================= */
+let rec = null;
+$('mic').onclick = startRec;
+$('rec-cancel').onclick = () => stopRec(false);
+$('rec-send').onclick = () => stopRec(true);
+async function startRec() {
+  if (!chatId || rec) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast('Ce navigateur ne gère pas les vocaux.');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { return toast('Autorise le micro pour envoyer un vocal.'); }
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
+  const mr = new MediaRecorder(stream, { ...(type ? { mimeType: type } : {}), audioBitsPerSecond: 32000 });
+  const chunks = [];
+  mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec = { mr, stream, chunks, to: chatId, start: Date.now(), send: false };
+  // petites barres animées selon le volume
+  const bars = $('rec-bars'); bars.replaceChildren();
+  try {
+    const a = audio(); const src = a.createMediaStreamSource(stream); const an = a.createAnalyser(); an.fftSize = 256; src.connect(an);
+    const buf = new Uint8Array(an.frequencyBinCount);
+    rec.meter = setInterval(() => {
+      an.getByteTimeDomainData(buf); let peak = 0; for (const v of buf) peak = Math.max(peak, Math.abs(v - 128));
+      bars.append(h('i', { style: `height:${4 + Math.min(1, peak / 60) * 26}px` }));
+      while (bars.children.length > Math.floor(bars.clientWidth / 6) + 2) bars.firstChild.remove();
+    }, 90);
+  } catch {}
+  rec.timer = setInterval(() => {
+    const s = (Date.now() - rec.start) / 1000;
+    $('rec-time').textContent = fmtClock(s);
+    if (s >= 120) stopRec(true);
+  }, 250);
+  mr.onstop = () => finishRec(rec);
+  mr.start();
+  $('composer').hidden = true; $('recorder').hidden = false; $('rec-time').textContent = '0:00';
+}
+function stopRec(send) {
+  if (!rec) return;
+  rec.send = send;
+  clearInterval(rec.timer); clearInterval(rec.meter);
+  $('recorder').hidden = true; $('composer').hidden = !!iBlocked.get(chatId);
+  if (rec.mr.state !== 'inactive') rec.mr.stop(); else finishRec(rec);
+}
+async function finishRec(r) {
+  r.stream.getTracks().forEach(t => t.stop());
+  if (rec === r) rec = null;
+  const dur = Math.round((Date.now() - r.start) / 1000);
+  if (!r.send) return;
+  if (dur < 1 || !r.chunks.length) return toast('Vocal trop court.');
+  const blob = new Blob(r.chunks, { type: (r.mr.mimeType || 'audio/webm').split(';')[0] });
+  const m = { id: 'tmp' + Date.now(), sender: me.id, recipient: r.to, kind: 'voice', body: JSON.stringify({ id: '', dur }), created: Date.now(), read: 0, pending: true };
+  addPending(m);
+  try {
+    const { id } = await uploadMedia(blob);
+    socket.emit('msg:send', { to: r.to, kind: 'voice', body: JSON.stringify({ id, dur }) }, res => { if (res?.error) dropPending(m, res.error); });
+  } catch (ex) { dropPending(m, ex.message); }
+}
+
+/* ================= FENÊTRES ================= */
+function openModal(...nodes) {
+  $('modal-card').replaceChildren(...nodes);
+  $('modal').hidden = false;
+  $('modal-card').querySelector('input,textarea,button')?.focus();
+}
+function closeModal() { $('modal').hidden = true; $('modal-card').replaceChildren(); }
+$('modal').addEventListener('mousedown', e => { if (e.target === $('modal')) closeModal(); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!$('lightbox').hidden) closeLightbox(); else if (!$('modal').hidden) closeModal();
+});
+function confirmModal(title, msg, label, danger) {
+  return new Promise(res => {
+    const done = v => { closeModal(); res(v); };
+    openModal(h('h3', { text: title }), h('p', { text: msg, style: 'margin:0 0 18px;color:var(--ink-2)' }),
+      h('div', { class: 'modal-actions' },
+        h('button', { class: 'btn-small', text: 'Annuler', onclick: () => done(false) }),
+        h('button', { class: 'btn-small ' + (danger ? 'danger' : 'primary'), style: danger ? 'border-color:var(--red)' : '', text: label, onclick: () => done(true) })));
+  });
+}
+
+/* ================= PROFIL ================= */
+async function openProfile(username, from) {
+  profileFrom = from || null;
+  showPane('profile');
+  const pane = $('pane-profile');
+  const isSelf = username === me.username;
+  pane.replaceChildren(profileBar(isSelf ? 'Profil' : '@' + username), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: 'Chargement…' })));
+  try {
+    const [{ profile }, mine] = await Promise.all([api('/api/profile/' + encodeURIComponent(username)), null]);
+    const { posts } = await api('/api/posts/' + profile.id);
+    if (profile.isMe) { me = { ...me, name: profile.name, bio: profile.bio, avatar: profile.avatar }; refreshMeIcon(); }
+    if (!$('pane-profile').hidden) renderProfile(profile, posts);
+  } catch (ex) {
+    pane.replaceChildren(profileBar('Profil'), h('div', { class: 'p-wrap' }, h('p', { class: 'hint-box', text: ex.message })));
+  }
+}
+function profileBar(title) {
+  return h('div', { class: 'p-bar' },
+    h('button', { class: 'icon-btn back', 'aria-label': 'Retour', onclick: profileBack }, ic('back', 22)),
+    h('h2', { text: title }));
+}
+function profileBack() {
+  if (profileFrom === 'chat' && chatId) { showPane('chat'); return; }
+  $('empty-text').textContent = tab === 'discover' ? 'Cherche quelqu’un pour voir son profil.' : 'Choisis une discussion pour commencer.';
+  showPane('empty'); app().dataset.view = 'list';
+}
+function renderProfile(p, posts) {
+  const pane = $('pane-profile');
+  const rel = [];
+  if (!p.isMe && p.isFollowing && p.followsYou) rel.push(h('span', { class: 'pill blue', text: 'Amis' }));
+  else if (!p.isMe && p.followsYou) rel.push(h('span', { class: 'pill', text: 'Te suit' }));
+  const hero = h('div', { class: 'p-hero' }, avatar(p, 96, !p.isMe),
+    h('div', { style: 'min-width:0' }, h('h1', { class: 'p-name', text: p.name }), h('div', { class: 'p-user' }, h('span', { class: 'mono', text: '@' + p.username }), ...rel)));
+  const counts = h('div', { class: 'counts' },
+    h('div', {}, h('b', { text: p.posts }), h('span', { text: p.posts > 1 ? 'Publications' : 'Publication' })),
+    h('button', { onclick: () => showFollows(p, 'followers') }, h('b', { text: p.followers }), h('span', { text: p.followers > 1 ? 'Abonnés' : 'Abonné' })),
+    h('button', { onclick: () => showFollows(p, 'following') }, h('b', { text: p.following }), h('span', { text: 'Abonnements' })));
+  const actions = h('div', { class: 'p-actions' });
+  if (p.isMe) {
+    actions.append(h('button', { class: 'btn-small primary grow', text: 'Modifier le profil', onclick: () => editProfile(p) }),
+      h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => newPost(p) }));
+  } else if (p.blocked) {
+    actions.append(h('button', { class: 'btn-small primary grow', text: 'Débloquer', onclick: async () => { await api('/api/unblock', { id: p.id }); iBlocked.set(p.id, false); toast('Débloqué'); openProfile(p.username, profileFrom); } }));
+  } else {
+    actions.append(
+      h('button', { class: 'btn-small grow ' + (p.isFollowing ? '' : 'blue'), text: p.isFollowing ? 'Abonné' : (p.followsYou ? 'Suivre en retour' : 'Suivre'), onclick: () => toggleFollow(p) }),
+      h('button', { class: 'btn-small grow primary', text: 'Message', onclick: () => openChat(p.id, p) }),
+      h('button', { class: 'icon-btn', 'aria-label': 'Appel audio', onclick: () => startCall('audio', p) }, ic('phone')),
+      h('button', { class: 'icon-btn', 'aria-label': 'Appel vidéo', onclick: () => startCall('video', p) }, ic('video')),
+      h('button', { class: 'icon-btn', 'aria-label': 'Bloquer', title: 'Bloquer', onclick: () => blockUser(p) }, ic('block')));
+  }
+  const grid = posts.length
+    ? h('div', { class: 'posts' }, posts.map(po => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, po) }, h('img', { src: mu(po.media), alt: po.caption || 'Publication', loading: 'lazy' }))))
+    : h('div', { class: 'posts-empty', text: p.isMe ? 'Pas encore de publication. Partage ta première photo.' : 'Aucune publication.' });
+  pane.replaceChildren(profileBar(p.isMe ? 'Profil' : '@' + p.username),
+    h('div', { class: 'p-wrap' }, hero,
+      p.bio ? h('p', { class: 'p-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'p-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
+      counts, actions,
+      p.blocked ? h('p', { class: 'p-note', text: 'Tu as bloqué cette personne. Elle ne peut plus t’écrire ni t’appeler.' }) : null,
+      h('div', { class: 'p-sec' }, h('span', { text: 'Publications' })), grid));
+}
+async function toggleFollow(p) {
+  try {
+    await api(p.isFollowing ? '/api/unfollow' : '/api/follow', { id: p.id });
+    openProfile(p.username, profileFrom);
+  } catch (ex) { toast(ex.message); }
+}
+async function blockUser(p) {
+  if (!await confirmModal(`Bloquer ${p.name} ?`, 'Cette personne ne pourra plus t’écrire, t’appeler ni voir ton profil. Vous ne serez plus abonnés l’un à l’autre. Tu pourras la débloquer dans les réglages.', 'Bloquer', true)) return;
+  try { await api('/api/block', { id: p.id }); iBlocked.set(p.id, true); toast(`${p.name} est bloqué`); openProfile(p.username, profileFrom); } catch (ex) { toast(ex.message); }
+}
+async function showFollows(p, type) {
+  const list = h('div', { class: 'modal-list' }, h('p', { class: 'hint-box', text: 'Chargement…' }));
+  openModal(h('h3', { text: type === 'followers' ? 'Abonnés' : 'Abonnements' }), list, h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Fermer', onclick: closeModal })));
+  try {
+    const { users } = await api(`/api/follows/${p.id}?type=${type}`);
+    list.replaceChildren(...(users.length ? users.map(u => personRow(u, () => { closeModal(); if (tab === 'discover') discoverUser = u.username; openProfile(u.username, null); })) : [h('p', { class: 'hint-box', text: type === 'followers' ? 'Aucun abonné pour l’instant.' : 'Aucun abonnement pour l’instant.' })]));
+  } catch (ex) { list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
+}
+async function openPost(p, po) {
+  const cap = h('div', { class: 'lb-cap' });
+  if (po.caption) cap.append(h('span', { text: po.caption }));
+  cap.append(h('span', { class: 'mono', style: 'color:#9aa0b0', text: new Date(po.created).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) }));
+  if (p.isMe) cap.append(h('button', { class: 'btn-small danger', style: 'background:rgba(255,255,255,.1);border-color:transparent', text: 'Supprimer', onclick: async () => {
+    closeLightbox();
+    if (!await confirmModal('Supprimer cette publication ?', 'Elle disparaîtra de ton profil.', 'Supprimer', true)) return;
+    try { await api('/api/posts/delete', { id: po.id }); openProfile(p.username); } catch (ex) { toast(ex.message); }
+  } }));
+  $('lb-img').src = mu(po.media); $('lb-cap').replaceChildren(cap); $('lightbox').hidden = false;
+}
+function field(label, input) { return h('label', { class: 'field' }, h('span', { text: label }), input); }
+function editProfile(p) {
+  let newAvatar; // undefined = inchangé, '' = retirer, id = nouvelle photo
+  const prev = avatar({ ...p, avatar: p.avatar }, 72, false);
+  const holder = h('div', {}, prev);
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const name = h('input', { value: p.name, maxlength: 40, id: 'ed-name' });
+  const bio = h('textarea', { maxlength: 150, id: 'ed-bio', placeholder: 'Quelques mots sur toi' }); bio.value = p.bio || '';
+  const err = h('p', { class: 'form-error', hidden: true });
+  const save = h('button', { class: 'btn-small primary', text: 'Enregistrer' });
+  file.onchange = async () => {
+    const f = file.files[0]; if (!f) return;
+    try {
+      const pr = await processImage(f, { square: 400 });
+      const { id } = await uploadMedia(pr.blob);
+      newAvatar = id;
+      holder.replaceChildren(h('div', { class: 'av', style: '--s:72px' }, h('img', { src: URL.createObjectURL(pr.blob), alt: '' })));
+    } catch (ex) { toast(ex.message === 'image' ? 'Photo illisible.' : ex.message); }
+  };
+  save.onclick = async () => {
+    save.disabled = true; err.hidden = true;
+    try {
+      const body = { name: name.value, bio: bio.value };
+      if (newAvatar !== undefined) body.avatar = newAvatar;
+      const r = await api('/api/profile', body);
+      me = { ...me, ...r.user, bio: r.bio }; refreshMeIcon(); closeModal(); openProfile(me.username);
+      if (tab === 'settings') renderSettings();
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; }
+  };
+  openModal(h('h3', { text: 'Modifier le profil' }),
+    h('div', { class: 'avatar-edit' }, holder, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
+      h('button', { class: 'btn-small', text: 'Changer la photo', onclick: () => file.click() }),
+      p.avatar || true ? h('button', { class: 'btn-small', text: 'Retirer', onclick: () => { newAvatar = ''; holder.replaceChildren(avatar({ ...p, avatar: null }, 72, false)); } }) : null), file),
+    field('Nom', name), field('Bio', bio), err,
+    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), save));
+}
+function newPost(p) {
+  let media = null;
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const box = h('div', {});
+  const cap = h('textarea', { maxlength: 300, placeholder: 'Ajoute une légende (facultatif)' });
+  const go = h('button', { class: 'btn-small primary', text: 'Publier', disabled: true });
+  const choose = h('button', { class: 'btn-wide', text: 'Choisir une photo', onclick: () => file.click() });
+  box.append(choose);
+  file.onchange = async () => {
+    const f = file.files[0]; if (!f) return;
+    choose.disabled = true; choose.textContent = 'Préparation…';
+    try {
+      const pr = await processImage(f, { max: 1440 });
+      const { id } = await uploadMedia(pr.blob);
+      media = id; go.disabled = false;
+      box.replaceChildren(h('img', { class: 'preview-img', src: URL.createObjectURL(pr.blob), alt: 'Aperçu' }));
+    } catch (ex) { choose.disabled = false; choose.textContent = 'Choisir une photo'; toast(ex.message === 'image' ? 'Photo illisible.' : ex.message); }
+  };
+  go.onclick = async () => {
+    go.disabled = true;
+    try { await api('/api/posts', { media, caption: cap.value }); closeModal(); openProfile(p.username); toast('Publié'); }
+    catch (ex) { toast(ex.message); go.disabled = false; }
+  };
+  openModal(h('h3', { text: 'Nouvelle publication' }), box, cap, file,
+    h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), go));
+}
+
+/* ================= RÉGLAGES ================= */
+function switchBtn(on, onToggle, label) {
+  const b = h('button', { class: 'switch', role: 'switch', 'aria-pressed': String(on), 'aria-label': label });
+  b.onclick = () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(v)); onToggle(v); };
+  return b;
+}
+function renderSettings() {
+  const pane = $('pane-settings');
+  const theme = store.get('clik-theme') || 'auto';
+  const seg = h('div', { class: 'seg' }, [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) =>
+    h('button', { 'aria-pressed': String(theme === v), text: l, onclick: () => {
+      store.set('clik-theme', v);
+      if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === l)));
+    } })));
+  const notifState = 'Notification' in window ? Notification.permission : 'unsupported';
+  const notifBtn = notifState === 'granted' ? h('span', { class: 'pill blue', text: 'Activées' })
+    : notifState === 'denied' ? h('span', { class: 'pill', text: 'Bloquées par le navigateur' })
+    : notifState === 'unsupported' ? h('span', { class: 'pill', text: 'Non disponibles' })
+    : h('button', { class: 'btn-small', text: 'Activer', onclick: async () => { await Notification.requestPermission(); renderSettings(); } });
+  const blockedBox = h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('span', { class: 'grow', style: 'color:var(--muted)', text: 'Chargement…' })));
+  const content = h('div', { class: 's-wrap' },
+    h('h1', { text: 'Réglages' }),
+    h('div', { class: 's-label', text: 'Compte' }),
+    h('div', { class: 's-group' },
+      h('button', { class: 's-row link', onclick: () => setTab('me') }, avatar(me, 44, false),
+        h('div', { class: 'grow' }, h('b', { text: me.name }), h('small', { class: 'mono', text: '@' + me.username })),
+        h('span', { class: 'mono', style: 'color:var(--muted)', text: 'Voir ›' })),
+      h('button', { class: 's-row link', onclick: async () => { await openProfileThenEdit(); } }, h('div', { class: 'grow', text: 'Modifier le profil' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' }))),
+    h('div', { class: 's-label', text: 'Apparence' }),
+    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow', text: 'Thème' }), seg)),
+    h('div', { class: 's-label', text: 'Sons et alertes' }),
+    h('div', { class: 's-group' },
+      h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Son des messages' }), h('small', { text: 'Un petit bip à chaque message reçu' })),
+        switchBtn(store.get('clik-sound') !== 'off', v => store.set('clik-sound', v ? 'on' : 'off'), 'Son des messages')),
+      h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Notifications' }), h('small', { text: 'Quand Clik est en arrière-plan' })), notifBtn)),
+    h('div', { class: 's-label', text: 'Confidentialité' }),
+    blockedBox,
+    h('div', { class: 's-label', text: 'Session' }),
+    h('div', { class: 's-group' }, h('button', { class: 's-row link danger', text: 'Se déconnecter', onclick: async () => { try { await api('/api/logout', {}); } catch {} location.reload(); } })),
+    h('p', { class: 'hint-box', style: 'text-align:center;padding-top:24px', text: 'Clik · messages, appels audio et vidéo' }));
+  pane.replaceChildren(content);
+  api('/api/blocks').then(({ users }) => {
+    blockedBox.replaceChildren(h('div', { class: 's-row', style: 'color:var(--muted);font-size:13px' }, h('div', { class: 'grow', text: 'Comptes bloqués' }), h('span', { class: 'mono', text: String(users.length) })),
+      ...(users.length ? users.map(u => h('div', { class: 's-row' }, avatar(u, 40, false),
+        h('div', { class: 'grow' }, h('b', { text: u.name }), h('small', { class: 'mono', text: '@' + u.username })),
+        h('button', { class: 'btn-small', text: 'Débloquer', onclick: async () => { try { await api('/api/unblock', { id: u.id }); iBlocked.set(u.id, false); toast('Débloqué'); renderSettings(); } catch (ex) { toast(ex.message); } } })))
+        : [h('div', { class: 's-row', style: 'color:var(--muted)' }, 'Personne n’est bloqué.')]));
+  }).catch(() => {});
+}
+async function openProfileThenEdit() {
+  try { const { profile } = await api('/api/profile/' + me.username); editProfile(profile); } catch (ex) { toast(ex.message); }
+}
+
 /* ================= SONS ================= */
 let actx;
-function audio() { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); } catch {} return actx; }
+function audio() { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); return actx; }
 function tone(freqs, dur, vol = .06, when = 0) {
-  const a = audio(); if (!a) return;
+  let a; try { a = audio(); } catch { return; }
   const t = a.currentTime + when, g = a.createGain();
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.linearRampToValueAtTime(0, t + dur);
   g.connect(a.destination);
   freqs.forEach(f => { const o = a.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + dur + .02); });
 }
-function ping() { tone([880], .12, .04); tone([1320], .14, .03, .09); }
+function ping() { if (store.get('clik-sound') === 'off') return; tone([880], .12, .04); tone([1320], .14, .03, .09); }
 let ringT;
 function startRing(incoming) {
   stopRing();
@@ -431,7 +960,6 @@ async function getMedia(kind) {
     return null;
   }
 }
-
 function showCallUI(user, kind, status) {
   const el = $('call');
   el.hidden = false;
@@ -446,10 +974,9 @@ function showCallUI(user, kind, status) {
   $('local').srcObject = call.stream;
   $('local').style.left = ''; $('local').style.top = ''; $('local').style.right = '';
 }
-
-async function startCall(kind) {
-  if (call || !active) return;
-  const user = convos.get(active)?.user; if (!user) return;
+async function startCall(kind, user) {
+  if (call) return;
+  user = user || convos.get(chatId)?.user; if (!user) return;
   if (!navigator.mediaDevices?.getUserMedia) return toast('Ce navigateur ne permet pas les appels. Ouvre Clik en https.');
   const stream = await getMedia(kind); if (!stream) return;
   call = { id: null, peer: user, kind, stream, state: 'calling', pc: null, pending: [] };
@@ -473,9 +1000,7 @@ function onIncoming({ callId, kind, from }) {
   $('in-kind').textContent = kind === 'video' ? 'Appel vidéo entrant' : 'Appel audio entrant';
   $('incoming').hidden = false;
   startRing(true);
-  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-    try { new Notification('Clik', { body: `${from.name} t’appelle`, icon: '/icon.svg' }); } catch {}
-  }
+  notify(from, 't’appelle');
 }
 $('in-decline').onclick = () => { if (call) socket.emit('call:decline', { callId: call.id }); closeCall(); };
 $('in-accept').onclick = async () => {
@@ -486,21 +1011,19 @@ $('in-accept').onclick = async () => {
   if (!stream || !call) { if (call) socket.emit('call:decline', { callId: call.id }); return closeCall(); }
   call.stream = stream; call.state = 'connecting';
   showCallUI(call.peer, call.kind, 'Connexion…');
-  await createPeer(false);
+  await createPeer();
   socket.emit('call:accept', { callId: call.id });
 };
-
 async function onAccepted({ callId }) {
   if (!call || call.id !== callId) return;
   stopRing();
   call.state = 'connecting';
   $('call-status').textContent = 'Connexion…';
-  await createPeer(true);
+  await createPeer();
   const offer = await call.pc.createOffer();
   await call.pc.setLocalDescription(offer);
   socket.emit('rtc:signal', { callId, data: { sdp: call.pc.localDescription } });
 }
-
 async function createPeer() {
   const pc = new RTCPeerConnection(await getIce());
   call.pc = pc;
@@ -521,7 +1044,6 @@ async function createPeer() {
     if (pc.connectionState === 'failed') { toast('Connexion impossible. Le réseau bloque peut-être l’appel.'); hangUp(); }
   };
 }
-
 async function onSignal({ callId, data }) {
   if (!call || call.id !== callId || !call.pc) return;
   const pc = call.pc;
@@ -540,7 +1062,6 @@ async function onSignal({ callId, data }) {
     }
   } catch (e) { console.error(e); }
 }
-
 function goLive() {
   call.state = 'live'; call.start = Date.now();
   $('call-av').classList.add('still');
@@ -551,7 +1072,6 @@ function goLive() {
   };
   tick(); call.timer = setInterval(tick, 1000);
 }
-
 function onEnded({ callId, status }) {
   if (!call || call.id !== callId) return;
   if (call.state === 'calling' && status === 'declined') toast(`${call.peer.name} ne peut pas répondre.`);
@@ -560,33 +1080,23 @@ function onEnded({ callId, status }) {
 }
 function hangUp() { if (call?.id) socket.emit('call:end', { callId: call.id }); closeCall(); }
 $('c-end').onclick = hangUp;
-
 function closeCall() {
   stopRing();
-  if (call) {
-    clearInterval(call.timer);
-    call.pc?.close();
-    call.stream?.getTracks().forEach(t => t.stop());
-  }
+  if (call) { clearInterval(call.timer); call.pc?.close(); call.stream?.getTracks().forEach(t => t.stop()); }
   call = null;
   $('remote').srcObject = null; $('local').srcObject = null;
   $('call').hidden = true; $('incoming').hidden = true;
   tone([520], .15, .05); tone([390], .2, .05, .14);
 }
-
 $('c-mute').onclick = () => {
-  if (!call?.stream) return;
-  const t = call.stream.getAudioTracks()[0]; if (!t) return;
+  const t = call?.stream?.getAudioTracks()[0]; if (!t) return;
   t.enabled = !t.enabled; $('c-mute').setAttribute('aria-pressed', String(!t.enabled));
 };
 $('c-cam').onclick = () => {
-  if (!call?.stream) return;
-  const t = call.stream.getVideoTracks()[0]; if (!t) return;
+  const t = call?.stream?.getVideoTracks()[0]; if (!t) return;
   t.enabled = !t.enabled; $('c-cam').setAttribute('aria-pressed', String(!t.enabled));
 };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$('incoming').hidden) $('in-decline').click(); });
-
-/* vignette déplaçable */
 (() => {
   const v = $('local'); let sx, sy, ox, oy, drag = false;
   v.addEventListener('pointerdown', e => { drag = true; v.setPointerCapture(e.pointerId); const r = v.getBoundingClientRect(); sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top; });
@@ -598,9 +1108,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$
   });
   v.addEventListener('pointerup', () => { drag = false; });
 })();
-
-// demande la permission de notifier au premier clic (pour les appels quand l’onglet est caché)
-document.addEventListener('click', () => { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {}); }, { once: true });
 
 boot();
 })();

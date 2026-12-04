@@ -1,75 +1,29 @@
-# Clik — version Cloudflare (gratuite)
+# CLIK
 
-Messages, appels audio et appels vidéo. Pas de feed.
-Tout tourne sur le plan gratuit de Cloudflare : le site, les comptes, les messages en direct et la sonnerie des appels.
+Un réseau social qui ne fait que trois choses : **messages**, **appels audio** et **appels vidéo**.
+Tourne gratuitement sur Cloudflare (Workers + D1 + Durable Objects).
 
-## Ce qu'il te faut
-- Un compte Cloudflare (gratuit)
-- Node.js 18 ou plus récent installé sur ton ordinateur : https://nodejs.org
+## Fonctions
+- Vrai compte (pseudo + mot de passe), sessions par cookie
+- Barre du bas : Messages · Découvrir · Profil · Réglages
+- Profils : photo, bio, compteurs publications / abonnés / abonnements, publications photo
+- Suivre / ne plus suivre (« Amis » quand c'est réciproque), bloquer / débloquer
+- Messages : texte, photos, messages vocaux, réactions, suppression pour tous, accusés de lecture, « écrit… »
+- Appels audio et vidéo (WebRTC)
+- Thème clair / sombre / auto, sons, notifications
 
-## Mettre Clik en ligne (5 étapes)
-
-Ouvre un terminal dans ce dossier, puis :
-
-**1. Installer les outils**
+## Installer
 ```bash
 npm install
+npx wrangler d1 create clik          # puis mets l'id dans wrangler.toml
+npx wrangler d1 migrations apply clik --remote
+npx wrangler deploy
 ```
+Test local : `npx wrangler d1 migrations apply clik --local && npx wrangler dev`
 
-**2. Te connecter à Cloudflare** (une page s'ouvre dans ton navigateur, clique sur « Allow »)
-```bash
-npx wrangler login
-```
+## Limites connues
+- Les médias sont stockés dans un Durable Object (1,5 Mo max par fichier).
+- Pas de relais TURN : certains appels en 4G peuvent échouer. Ajoute `TURN_URL`, `TURN_USERNAME`, `TURN_PASSWORD` avec `wrangler secret put`.
+- Pas encore : changement de mot de passe, suppression de compte, mot de passe oublié.
 
-**3. Créer la base de données**
-```bash
-npx wrangler d1 create clik
-```
-La commande affiche un `database_id` (une longue suite de lettres et de chiffres).
-Ouvre `wrangler.toml` et remplace `COLLE_ICI_L_ID_DE_TA_BASE` par cet identifiant.
-
-**4. Créer les tables**
-```bash
-npm run db:init
-```
-
-**5. Mettre en ligne**
-```bash
-npm run deploy
-```
-À la fin, Wrangler affiche ton lien, du genre `https://clik.ton-nom.workers.dev`. C'est en ligne.
-
-Pour mettre à jour plus tard, refais seulement `npm run deploy`.
-
-## Tester sur ton ordinateur avant
-```bash
-npm run dev
-```
-Ouvre http://localhost:8787. Pour tester à deux : un navigateur normal + une fenêtre privée, avec deux comptes.
-
-## Appels en 4G (relais TURN)
-Les appels passent en direct entre les deux appareils. Sur certains réseaux (souvent la 4G), le direct est bloqué et l'appel échoue. Un serveur TURN sert de relais. Quand tu en as un (Cloudflare Realtime, Metered, Twilio…), ajoute ses identifiants :
-
-```bash
-npx wrangler secret put TURN_URL        # ex : turn:ton-serveur:3478,turns:ton-serveur:5349
-npx wrangler secret put TURN_USERNAME
-npx wrangler secret put TURN_PASSWORD
-```
-Puis `npm run deploy`.
-
-## Limites du plan gratuit
-Environ 100 000 requêtes par jour et 5 Go de données. Largement assez pour commencer.
-
-## Ce qui marche
-- Création de compte et connexion (mots de passe protégés)
-- Recherche par pseudo
-- Messages en temps réel, « écrit… », « Lu », statut en ligne
-- Appels audio et vidéo 1 à 1 : sonnerie, répondre / refuser, micro et caméra, durée
-- Historique des appels dans la discussion
-- Ordinateur et téléphone, clair et sombre
-
-## Fichiers
-- `src/worker.js` : comptes, messages, relais des appels
-- `migrations/0001_init.sql` : tables de la base
-- `public/` : le site (HTML, CSS, JS, logo, icône)
-- `wrangler.toml` : réglages Cloudflare
+Aucun secret dans ce dépôt.

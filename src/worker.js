@@ -1,11 +1,18 @@
 // Clik — version Cloudflare
-// Worker : comptes et API (base D1). Durable Object « Hub » : temps réel et relais des appels.
+// Worker : comptes, profils, abonnements, blocages, publications (base D1).
+// Durable Object « Hub » : temps réel, relais des appels, photos et vocaux, calcul des mots de passe.
 import { DurableObject } from 'cloudflare:workers';
 
 const SESSION_DAYS = 30;
-const PBKDF2_ITER = 100000; // maximum autorisé par Cloudflare
+const PBKDF2_ITER = 100000;
 const USERNAME_RE = /^[a-z0-9._]{3,20}$/i;
 const RING_MS = 40000;
+const MEDIA_MAX = 1500000;            // 1,5 Mo par fichier
+const MEDIA_PER_HOUR = 80;
+const MEDIA_QUOTA = 300 * 1024 * 1024; // 300 Mo par personne
+const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg'];
+const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
+const USER_COLS = 'id, username, name, bio, avatar';
 
 /* ---------- utilitaires ---------- */
 const json = (data, status = 200, headers = {}) =>
@@ -16,6 +23,8 @@ const enc = new TextEncoder();
 const b64 = u8 => btoa(String.fromCharCode(...u8));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const hex = u8 => [...u8].map(b => b.toString(16).padStart(2, '0')).join('');
+const publicUser = u => ({ id: u.id, username: u.username, name: u.name, avatar: u.avatar || null });
+const hub = env => env.HUB.get(env.HUB.idFromName('global'));
 
 function parseCookies(req) {
   const out = {};
@@ -30,18 +39,6 @@ async function derive(password, salt, iter) {
   const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
 }
-async function hashPassword(password) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  return `pbkdf2$${PBKDF2_ITER}$${b64(salt)}$${b64(await derive(password, salt, PBKDF2_ITER))}`;
-}
-async function checkPassword(password, stored) {
-  const [, iter, salt, hash] = stored.split('$');
-  const a = await derive(password, unb64(salt), Number(iter));
-  const b = unb64(hash);
-  if (a.length !== b.length) return false;
-  let diff = 0; for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
 
 async function userFromRequest(env, req) {
   const token = parseCookies(req).clik_session;
@@ -52,7 +49,7 @@ async function userFromRequest(env, req) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
     return null;
   }
-  const user = await env.DB.prepare('SELECT id, username, name FROM users WHERE id = ?').bind(s.user_id).first();
+  const user = await env.DB.prepare(`SELECT ${USER_COLS} FROM users WHERE id = ?`).bind(s.user_id).first();
   return user ? { ...user, token } : null;
 }
 async function sessionCookie(env, req, userId) {
@@ -61,8 +58,13 @@ async function sessionCookie(env, req, userId) {
   const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
   return `clik_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;
 }
-const publicUser = u => ({ id: u.id, username: u.username, name: u.name });
-const hub = env => env.HUB.get(env.HUB.idFromName('global'));
+
+// vrai si l'un des deux a bloqué l'autre
+const isBlocked = async (env, a, b) =>
+  !!(await env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
+
+// exclut de la liste les gens bloqués dans un sens ou dans l'autre (?2 = moi)
+const NOT_BLOCKED = col => `NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = ?2 AND b.blocked = ${col}) OR (b.blocker = ${col} AND b.blocked = ?2))`;
 
 // limite simple des essais de connexion (par instance)
 const attempts = new Map();
@@ -73,11 +75,27 @@ function throttled(ip) {
   return a.n > 20;
 }
 
+// réponse avec prise en charge de « Range » (nécessaire à Safari pour les vocaux)
+function mediaResponse(req, m) {
+  const data = new Uint8Array(m.data);
+  const headers = { 'content-type': m.mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : data.length - Number(range[2]);
+    let end = range[1] && range[2] ? Number(range[2]) : data.length - 1;
+    end = Math.min(end, data.length - 1);
+    if (start > end || start < 0) return new Response(null, { status: 416, headers: { 'content-range': `bytes */${data.length}` } });
+    return new Response(data.slice(start, end + 1), { status: 206, headers: { ...headers, 'content-range': `bytes ${start}-${end}/${data.length}`, 'content-length': String(end - start + 1) } });
+  }
+  return new Response(data, { headers: { ...headers, 'content-length': String(data.length) } });
+}
+
 /* ---------- API ---------- */
 async function api(req, env, url) {
   const path = url.pathname;
   const ip = req.headers.get('cf-connecting-ip') || 'local';
-  const body = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+  const isMedia = path === '/api/media';
+  const body = req.method === 'POST' && !isMedia ? await req.json().catch(() => ({})) : {};
 
   if (path === '/api/signup' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
@@ -88,28 +106,30 @@ async function api(req, env, url) {
     if (!name) return err('Ajoute ton nom.', 400, { field: 'name' });
     if (password.length < 8) return err('Mot de passe : au moins 8 caractères.', 400, { field: 'password' });
     if (await env.DB.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first()) return err('Ce pseudo est déjà pris.', 409, { field: 'username' });
-    const user = await env.DB.prepare('INSERT INTO users(username, name, pass, created) VALUES (?,?,?,?) RETURNING id, username, name')
-      .bind(username, name, await hashPassword(password), now()).first();
-    return json({ user }, 200, { 'set-cookie': await sessionCookie(env, req, user.id) });
+    const pass = await hub(env).hash(password);
+    const user = await env.DB.prepare(`INSERT INTO users(username, name, pass, created) VALUES (?,?,?,?) RETURNING ${USER_COLS}`)
+      .bind(username, name, pass, now()).first();
+    return json({ user: publicUser(user) }, 200, { 'set-cookie': await sessionCookie(env, req, user.id) });
   }
 
   if (path === '/api/login' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const username = String(body.username || '').trim().replace(/^@/, '');
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-    if (!u || !(await checkPassword(String(body.password || ''), u.pass))) return err('Pseudo ou mot de passe incorrect.', 401);
+    if (!u || !(await hub(env).verify(String(body.password || ''), u.pass))) return err('Pseudo ou mot de passe incorrect.', 401);
     return json({ user: publicUser(u) }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
   }
 
   const me = await userFromRequest(env, req);
   if (!me) return err('Connecte-toi pour continuer.', 401);
+  const db = env.DB;
 
   if (path === '/api/logout' && req.method === 'POST') {
-    await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(me.token).run();
+    await db.prepare('DELETE FROM sessions WHERE token = ?').bind(me.token).run();
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
 
-  if (path === '/api/me') return json({ user: publicUser(me) });
+  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio });
 
   if (path === '/api/config') {
     const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
@@ -117,44 +137,198 @@ async function api(req, env, url) {
     return json({ iceServers });
   }
 
+  /* ----- fichiers (photos, vocaux) ----- */
+  if (isMedia && req.method === 'POST') {
+    const mime = (req.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    if (!MEDIA_TYPES.includes(mime)) return err('Ce type de fichier n’est pas accepté.', 415);
+    const buf = await req.arrayBuffer();
+    const res = await hub(env).putMedia(me.id, mime, buf);
+    return res.error ? err(res.error, res.status || 400) : json({ id: res.id });
+  }
+  const mm = path.match(/^\/api\/media\/([a-f0-9]{32})$/);
+  if (mm && req.method === 'GET') {
+    const m = await hub(env).getMedia(mm[1]);
+    return m ? mediaResponse(req, m) : err('Fichier introuvable.', 404);
+  }
+
+  /* ----- recherche et suggestions ----- */
   if (path === '/api/users') {
     const term = String(url.searchParams.get('q') || '').trim().replace(/^@/, '').replace(/[%_]/g, '');
     if (!term) return json({ users: [] });
-    const { results } = await env.DB.prepare(`SELECT id, username, name FROM users
-      WHERE id != ? AND (username LIKE ? OR name LIKE ?) ORDER BY username LIMIT 20`).bind(me.id, term + '%', '%' + term + '%').all();
+    const { results } = await db.prepare(`SELECT id, username, name, avatar FROM users
+      WHERE id != ?2 AND (username LIKE ?1 OR name LIKE ?3) AND ${NOT_BLOCKED('users.id')} ORDER BY username LIMIT 20`)
+      .bind(term + '%', me.id, '%' + term + '%').all();
+    return json({ users: results });
+  }
+  if (path === '/api/suggestions') {
+    const { results } = await db.prepare(`SELECT id, username, name, avatar FROM users
+      WHERE id != ?2 AND ${NOT_BLOCKED('users.id')}
+        AND id NOT IN (SELECT followee FROM follows WHERE follower = ?2)
+      ORDER BY id DESC LIMIT 20`).bind(0, me.id).all();
     return json({ users: results });
   }
 
+  /* ----- profils ----- */
+  let m = path.match(/^\/api\/profile\/([a-z0-9._]{3,20})$/i);
+  if (m && req.method === 'GET') {
+    const p = await db.prepare(`SELECT ${USER_COLS}, created FROM users WHERE username = ?`).bind(m[1]).first();
+    if (!p) return err('Profil introuvable.', 404);
+    const isMe = p.id === me.id;
+    if (!isMe && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(p.id, me.id).first()) return err('Profil introuvable.', 404);
+    const [followers, following, posts, iFollow, followsMe, iBlocked] = await db.batch([
+      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee = ?').bind(p.id),
+      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower = ?').bind(p.id),
+      db.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?').bind(p.id),
+      db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
+      db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(p.id, me.id),
+      db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
+    ]);
+    return json({ profile: {
+      ...publicUser(p), bio: p.bio, created: p.created, isMe,
+      followers: followers.results[0].n, following: following.results[0].n, posts: posts.results[0].n,
+      isFollowing: !!iFollow.results.length, followsYou: !!followsMe.results.length, blocked: !!iBlocked.results.length,
+    } });
+  }
+
+  if (path === '/api/profile' && req.method === 'POST') {
+    const name = String(body.name ?? me.name).trim().slice(0, 40);
+    const bio = String(body.bio ?? me.bio ?? '').trim().slice(0, 150);
+    if (!name) return err('Ajoute ton nom.', 400, { field: 'name' });
+    let avatar = me.avatar || null;
+    if (body.avatar === '' || body.avatar === null) avatar = null;
+    else if (typeof body.avatar === 'string') {
+      const info = await hub(env).mediaInfo(body.avatar);
+      if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Photo invalide.');
+      avatar = body.avatar;
+    }
+    if (me.avatar && me.avatar !== avatar) await hub(env).deleteMedia(me.avatar, me.id);
+    await db.prepare('UPDATE users SET name = ?, bio = ?, avatar = ? WHERE id = ?').bind(name, bio, avatar, me.id).run();
+    return json({ user: { id: me.id, username: me.username, name, avatar }, bio });
+  }
+
+  /* ----- abonnements ----- */
+  if (path === '/api/follow' && req.method === 'POST') {
+    const id = Number(body.id);
+    if (!id || id === me.id || !(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first())) return err('Utilisateur introuvable.', 404);
+    if (await isBlocked(env, me.id, id)) return err('Impossible de s’abonner à ce profil.', 403);
+    const r = await db.prepare('INSERT OR IGNORE INTO follows(follower, followee, created) VALUES (?,?,?)').bind(me.id, id, now()).run();
+    if (r.meta.changes) await hub(env).notify(id, 'follow', { from: publicUser(me) });
+    return json({ ok: true });
+  }
+  if (path === '/api/unfollow' && req.method === 'POST') {
+    await db.prepare('DELETE FROM follows WHERE follower = ? AND followee = ?').bind(me.id, Number(body.id)).run();
+    return json({ ok: true });
+  }
+  m = path.match(/^\/api\/follows\/(\d+)$/);
+  if (m) {
+    const type = url.searchParams.get('type') === 'following' ? 'following' : 'followers';
+    const [mine, other] = type === 'followers' ? ['follower', 'followee'] : ['followee', 'follower'];
+    const { results } = await db.prepare(`SELECT u.id, u.username, u.name, u.avatar,
+        EXISTS (SELECT 1 FROM follows x WHERE x.follower = ?2 AND x.followee = u.id) AS iFollow
+      FROM follows f JOIN users u ON u.id = f.${mine}
+      WHERE f.${other} = ?1 AND ${NOT_BLOCKED('u.id')} ORDER BY f.created DESC LIMIT 100`).bind(Number(m[1]), me.id).all();
+    return json({ users: results.map(u => ({ ...u, iFollow: !!u.iFollow })) });
+  }
+
+  /* ----- blocages ----- */
+  if (path === '/api/block' && req.method === 'POST') {
+    const id = Number(body.id);
+    if (!id || id === me.id || !(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first())) return err('Utilisateur introuvable.', 404);
+    await db.batch([
+      db.prepare('INSERT OR IGNORE INTO blocks(blocker, blocked, created) VALUES (?,?,?)').bind(me.id, id, now()),
+      db.prepare('DELETE FROM follows WHERE (follower = ?1 AND followee = ?2) OR (follower = ?2 AND followee = ?1)').bind(me.id, id),
+    ]);
+    return json({ ok: true });
+  }
+  if (path === '/api/unblock' && req.method === 'POST') {
+    await db.prepare('DELETE FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, Number(body.id)).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/blocks') {
+    const { results } = await db.prepare(`SELECT u.id, u.username, u.name, u.avatar FROM blocks b JOIN users u ON u.id = b.blocked
+      WHERE b.blocker = ? ORDER BY b.created DESC`).bind(me.id).all();
+    return json({ users: results });
+  }
+
+  /* ----- publications ----- */
+  if (path === '/api/posts' && req.method === 'POST') {
+    const caption = String(body.caption || '').trim().slice(0, 300);
+    const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
+    if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Ajoute une photo.');
+    const post = await db.prepare('INSERT INTO posts(user_id, media, caption, created) VALUES (?,?,?,?) RETURNING id, media, caption, created').bind(me.id, body.media, caption, now()).first();
+    return json({ post });
+  }
+  m = path.match(/^\/api\/posts\/(\d+)$/);
+  if (m && req.method === 'GET') {
+    const uid = Number(m[1]);
+    if (uid !== me.id && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(uid, me.id).first()) return json({ posts: [] });
+    const { results } = await db.prepare('SELECT id, media, caption, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(uid).all();
+    return json({ posts: results });
+  }
+  if (path === '/api/posts/delete' && req.method === 'POST') {
+    const post = await db.prepare('SELECT id, media FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    if (!post) return err('Publication introuvable.', 404);
+    await db.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run();
+    await hub(env).deleteMedia(post.media, me.id);
+    return json({ ok: true });
+  }
+
+  /* ----- conversations et messages ----- */
   if (path === '/api/conversations') {
-    const { results } = await env.DB.prepare(`
+    const { results } = await db.prepare(`
       WITH p AS (
         SELECT CASE WHEN sender = ?1 THEN recipient ELSE sender END AS pid, MAX(id) AS last_id
         FROM messages WHERE sender = ?1 OR recipient = ?1 GROUP BY pid)
-      SELECT p.pid, u.username, u.name, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read,
-        (SELECT COUNT(*) FROM messages WHERE sender = p.pid AND recipient = ?1 AND read = 0) AS unread
+      SELECT p.pid, u.username, u.name, u.avatar, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read, m.deleted,
+        (SELECT COUNT(*) FROM messages WHERE sender = p.pid AND recipient = ?1 AND read = 0 AND deleted = 0) AS unread
       FROM p JOIN users u ON u.id = p.pid JOIN messages m ON m.id = p.last_id
       ORDER BY p.last_id DESC`).bind(me.id).all();
     return json({
       conversations: results.map(r => ({
-        user: { id: r.pid, username: r.username, name: r.name },
-        last: { id: r.id, sender: r.sender, recipient: r.recipient, kind: r.kind, body: r.body, created: r.created, read: r.read },
+        user: { id: r.pid, username: r.username, name: r.name, avatar: r.avatar },
+        last: { id: r.id, sender: r.sender, recipient: r.recipient, kind: r.kind, body: r.body, created: r.created, read: r.read, deleted: r.deleted },
         unread: r.unread,
       })),
     });
   }
 
-  const m = path.match(/^\/api\/messages\/(\d+)$/);
+  m = path.match(/^\/api\/messages\/(\d+)$/);
   if (m) {
     const other = Number(m[1]);
-    const user = await env.DB.prepare('SELECT id, username, name FROM users WHERE id = ?').bind(other).first();
+    const user = await db.prepare('SELECT id, username, name, avatar FROM users WHERE id = ?').bind(other).first();
     if (!user) return err('Utilisateur introuvable.', 404);
     const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
-    const { results } = await env.DB.prepare(`SELECT * FROM messages
+    const { results } = await db.prepare(`SELECT * FROM messages
       WHERE ((sender = ?1 AND recipient = ?2) OR (sender = ?2 AND recipient = ?1)) AND id < ?3
       ORDER BY id DESC LIMIT 60`).bind(me.id, other, before).all();
-    const upd = await env.DB.prepare('UPDATE messages SET read = 1 WHERE sender = ? AND recipient = ? AND read = 0').bind(other, me.id).run();
+    const upd = await db.prepare('UPDATE messages SET read = 1 WHERE sender = ? AND recipient = ? AND read = 0').bind(other, me.id).run();
     if (upd.meta.changes) await hub(env).notify(other, 'msg:read', { by: me.id });
-    return json({ messages: results.reverse(), user });
+    const blocked = !!(await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, other).first());
+    return json({ messages: results.reverse(), user, blocked, more: results.length === 60 });
+  }
+
+  if (path === '/api/messages/delete' && req.method === 'POST') {
+    const msg = await db.prepare('SELECT * FROM messages WHERE id = ? AND sender = ?').bind(Number(body.id), me.id).first();
+    if (!msg) return err('Message introuvable.', 404);
+    if (msg.kind !== 'text' && msg.kind !== 'call') { try { await hub(env).deleteMedia(JSON.parse(msg.body).id, me.id); } catch {} }
+    await db.prepare("UPDATE messages SET deleted = 1, body = '', react = NULL WHERE id = ?").bind(msg.id).run();
+    await hub(env).notify(msg.sender, 'msg:deleted', { id: msg.id });
+    await hub(env).notify(msg.recipient, 'msg:deleted', { id: msg.id });
+    return json({ ok: true });
+  }
+
+  if (path === '/api/messages/react' && req.method === 'POST') {
+    const msg = await db.prepare('SELECT * FROM messages WHERE id = ?1 AND (sender = ?2 OR recipient = ?2) AND deleted = 0').bind(Number(body.id), me.id).first();
+    if (!msg || msg.kind === 'call') return err('Message introuvable.', 404);
+    let react = {}; try { react = JSON.parse(msg.react || '{}'); } catch {}
+    const emoji = REACTIONS.includes(body.emoji) ? body.emoji : null;
+    if (!emoji || react[me.id] === emoji) delete react[me.id]; else react[me.id] = emoji;
+    const value = Object.keys(react).length ? JSON.stringify(react) : null;
+    await db.prepare('UPDATE messages SET react = ? WHERE id = ?').bind(value, msg.id).run();
+    const payload = { id: msg.id, react: value };
+    await hub(env).notify(msg.sender, 'msg:react', payload);
+    await hub(env).notify(msg.recipient, 'msg:react', payload);
+    return json({ ok: true });
   }
 
   return err('Introuvable.', 404);
@@ -179,14 +353,56 @@ export default {
   },
 };
 
-/* ---------- temps réel ---------- */
+/* ---------- temps réel, fichiers, mots de passe ---------- */
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     // répond aux « ping » du navigateur sans réveiller l’objet
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+    ctx.blockConcurrencyWhile(async () => {
+      this.sql.exec('CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, owner INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)');
+      this.sql.exec('CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner, created)');
+    });
+  }
+  get sql() { return this.ctx.storage.sql; }
+
+  /* --- mots de passe : calculés ici, où la limite de temps de calcul est large --- */
+  async hash(password) {
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    return `pbkdf2$${PBKDF2_ITER}$${b64(salt)}$${b64(await derive(password, salt, PBKDF2_ITER))}`;
+  }
+  async verify(password, stored) {
+    const [, iter, salt, hash] = String(stored).split('$');
+    const a = await derive(password, unb64(salt), Number(iter));
+    const b = unb64(hash);
+    if (a.length !== b.length) return false;
+    let diff = 0; for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+    return diff === 0;
   }
 
+  /* --- photos et vocaux --- */
+  async putMedia(owner, mime, buf) {
+    if (!buf.byteLength) return { error: 'Fichier vide.' };
+    if (buf.byteLength > MEDIA_MAX) return { error: 'Fichier trop lourd (1,5 Mo maximum).', status: 413 };
+    const recent = this.sql.exec('SELECT COUNT(*) AS n FROM media WHERE owner = ? AND created > ?', owner, now() - 3600e3).one().n;
+    if (recent >= MEDIA_PER_HOUR) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
+    const used = this.sql.exec('SELECT COALESCE(SUM(size), 0) AS s FROM media WHERE owner = ?', owner).one().s;
+    if (used + buf.byteLength > MEDIA_QUOTA) return { error: 'Espace plein. Supprime d’anciens fichiers.', status: 413 };
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)));
+    this.sql.exec('INSERT INTO media(id, owner, mime, size, data, created) VALUES (?,?,?,?,?,?)', id, owner, mime, buf.byteLength, buf, now());
+    return { id };
+  }
+  async getMedia(id) {
+    const r = [...this.sql.exec('SELECT mime, data FROM media WHERE id = ?', id)][0];
+    return r ? { mime: r.mime, data: r.data } : null;
+  }
+  async mediaInfo(id) {
+    const r = [...this.sql.exec('SELECT owner, mime FROM media WHERE id = ?', id)][0];
+    return r ? { owner: r.owner, mime: r.mime } : null;
+  }
+  async deleteMedia(id, owner) { this.sql.exec('DELETE FROM media WHERE id = ? AND owner = ?', id, owner); }
+
+  /* --- connexions --- */
   async fetch(req) {
     const user = JSON.parse(req.headers.get('x-clik-user'));
     const { 0: client, 1: server } = new WebSocketPair();
@@ -212,10 +428,13 @@ export class Hub extends DurableObject {
     const msg = JSON.stringify({ t, d });
     for (const ws of this.ctx.getWebSockets()) if (ws !== except) { try { ws.send(msg); } catch {} }
   }
-  // appelé par le Worker (ex. « Lu »)
+  // appelé par le Worker (ex. « Lu », réaction)
   async notify(uid, t, d) { this.sendTo(uid, t, d); }
 
-  async user(id) { return this.env.DB.prepare('SELECT id, username, name FROM users WHERE id = ?').bind(id).first(); }
+  async user(id) { return this.env.DB.prepare('SELECT id, username, name, avatar FROM users WHERE id = ?').bind(id).first(); }
+  async blocked(a, b) {
+    return !!(await this.env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
+  }
 
   async saveMessage(sender, recipient, kind, body) {
     const msg = await this.env.DB.prepare('INSERT INTO messages(sender, recipient, kind, body, created) VALUES (?,?,?,?,?) RETURNING *')
@@ -257,13 +476,30 @@ export class Hub extends DurableObject {
     catch (e) { console.error(e); ack({ error: 'Erreur serveur.' }); }
   }
 
+  // vérifie un message photo ou vocal et renvoie son contenu nettoyé
+  async cleanMedia(me, kind, raw) {
+    let b; try { b = JSON.parse(raw); } catch { return null; }
+    const info = typeof b?.id === 'string' ? await this.mediaInfo(b.id) : null;
+    if (!info || info.owner !== me.id) return null;
+    if (kind === 'image' && info.mime.startsWith('image/')) {
+      return JSON.stringify({ id: b.id, w: Math.min(4000, Number(b.w) || 0), h: Math.min(4000, Number(b.h) || 0) });
+    }
+    if (kind === 'voice' && info.mime.startsWith('audio/')) {
+      return JSON.stringify({ id: b.id, dur: Math.max(1, Math.min(300, Math.round(Number(b.dur) || 1))) });
+    }
+    return null;
+  }
+
   async handle(me, ws, t, d, ack) {
     switch (t) {
       case 'msg:send': {
-        const text = String(d.body || '').trim().slice(0, 2000);
         const to = Number(d.to);
-        if (!text || to === me.id || !(await this.user(to))) return ack({ error: 'Message non envoyé.' });
-        const msg = await this.saveMessage(me.id, to, 'text', text);
+        const kind = ['image', 'voice'].includes(d.kind) ? d.kind : 'text';
+        if (to === me.id || !(await this.user(to))) return ack({ error: 'Message non envoyé.' });
+        if (await this.blocked(me.id, to)) return ack({ error: 'Impossible d’envoyer ce message à cette personne.' });
+        let body = kind === 'text' ? String(d.body || '').trim().slice(0, 2000) : await this.cleanMedia(me, kind, d.body);
+        if (!body) return ack({ error: 'Message non envoyé.' });
+        const msg = await this.saveMessage(me.id, to, kind, body);
         return ack({ ok: true, id: msg.id });
       }
       case 'msg:read': {
@@ -273,19 +509,21 @@ export class Hub extends DurableObject {
         return;
       }
       case 'typing':
+        if (await this.blocked(me.id, Number(d.to))) return;
         return this.sendTo(Number(d.to), 'typing', { from: me.id });
 
       case 'call:invite': {
         const to = Number(d.to);
         const kind = d.kind === 'video' ? 'video' : 'audio';
         if (to === me.id || !(await this.user(to))) return ack({ error: 'Utilisateur introuvable.' });
+        if (await this.blocked(me.id, to)) return ack({ error: 'Appel impossible.' });
         const busy = (await this.calls()).some(c => [c.from, c.to].includes(to) || [c.from, c.to].includes(me.id));
         if (busy) return ack({ error: 'Déjà en appel.' });
         const callId = crypto.randomUUID();
         await this.ctx.storage.put('call:' + callId, { from: me.id, to, kind, created: now(), started: null });
         const alarm = await this.ctx.storage.getAlarm();
         if (!alarm || alarm > now() + RING_MS) await this.ctx.storage.setAlarm(now() + RING_MS);
-        this.sendTo(to, 'call:incoming', { callId, kind, from: me });
+        this.sendTo(to, 'call:incoming', { callId, kind, from: await this.user(me.id) });
         return ack({ callId, online: this.isOnline(to) });
       }
       case 'call:accept': {

@@ -12,6 +12,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap">
 <link rel="stylesheet" href="/app.css">
+<script>try{var t=localStorage.getItem('clik-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 </head>
 <body>
 
@@ -50,7 +51,7 @@
       <span class="ring-dot"></span>
     </div>
     <p class="auth-line">Parle.<br>Appelle.<br><em>C’est tout.</em></p>
-    <p class="auth-foot mono">messages · audio · vidéo — pas de feed</p>
+    <p class="auth-foot mono">messages · audio · vidéo</p>
   </section>
 
   <section class="auth-panel">
@@ -86,97 +87,109 @@
 </main>
 
 <!-- ============ APPLICATION ============ -->
-<div id="app" class="app" data-view="list" hidden>
-  <aside class="side">
+<div id="app" class="app" data-tab="messages" data-view="list" hidden>
+  <aside class="side" id="side">
     <header class="side-head">
       <svg class="side-logo" role="img" aria-label="clik"><use href="#wordmark"/></svg>
-      <button class="me-btn" id="me-btn" aria-haspopup="true" aria-expanded="false"></button>
-      <div class="menu" id="me-menu" hidden>
-        <div class="menu-who"><b id="me-name"></b><span class="mono" id="me-user"></span></div>
-        <button id="logout">Se déconnecter</button>
-      </div>
+      <h1 class="side-title" id="side-title">Messages</h1>
     </header>
     <div class="search">
       <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-      <input id="search" placeholder="Trouver quelqu’un par pseudo" autocomplete="off" spellcheck="false">
+      <input id="search" placeholder="Rechercher" autocomplete="off" spellcheck="false">
     </div>
     <div class="side-label mono" id="side-label">Discussions</div>
     <div class="list" id="list"></div>
   </aside>
 
-  <section class="chat" id="chat">
-    <div class="chat-empty" id="chat-empty">
+  <main class="main" id="main">
+    <!-- rien d'ouvert -->
+    <div class="pane pane-empty" id="pane-empty">
       <div class="empty-mark">
         <svg viewBox="0 0 512 512"><path d="M373.8 157.2 A154 154 0 1 0 373.8 354.8" fill="none" stroke="currentColor" stroke-width="40"/></svg>
         <span></span>
       </div>
-      <p>Cherche un pseudo pour commencer<br>une discussion ou un appel.</p>
+      <p id="empty-text">Choisis une discussion pour commencer.</p>
     </div>
 
-    <div class="chat-main" id="chat-main" hidden>
+    <!-- discussion -->
+    <section class="pane pane-chat" id="pane-chat" hidden>
       <header class="chat-head">
-        <button class="icon-btn back" id="back" aria-label="Retour">
-          <svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg>
-        </button>
-        <div class="peer" id="peer"></div>
-        <button class="icon-btn" id="call-audio" aria-label="Appel audio">
-          <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-        </button>
-        <button class="icon-btn" id="call-video" aria-label="Appel vidéo">
-          <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/></svg>
-        </button>
+        <button class="icon-btn back" id="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
+        <button class="peer" id="peer" aria-label="Voir le profil"></button>
+        <button class="icon-btn" id="call-audio" aria-label="Appel audio"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
+        <button class="icon-btn" id="call-video" aria-label="Appel vidéo"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/></svg></button>
       </header>
       <div class="msgs" id="msgs"></div>
+      <div class="blocked-note" id="blocked-note" hidden>
+        <span>Tu as bloqué cette personne.</span>
+        <button class="btn-small" id="unblock-inline">Débloquer</button>
+      </div>
       <form class="composer" id="composer" autocomplete="off">
+        <button type="button" class="icon-btn attach" id="attach" aria-label="Envoyer une photo"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg></button>
+        <input type="file" id="photo-input" accept="image/*" hidden>
         <input id="text" maxlength="2000" placeholder="Message" aria-label="Message">
-        <button class="send" id="send" aria-label="Envoyer" disabled>
-          <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-        </button>
+        <button type="button" class="send mic" id="mic" aria-label="Enregistrer un message vocal"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        <button class="send" id="send" aria-label="Envoyer" hidden><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </form>
-    </div>
-  </section>
+      <div class="recorder" id="recorder" hidden>
+        <button type="button" class="icon-btn" id="rec-cancel" aria-label="Annuler"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+        <span class="rec-dot"></span>
+        <span class="mono rec-time" id="rec-time">0:00</span>
+        <div class="rec-bars" id="rec-bars"></div>
+        <button type="button" class="send" id="rec-send" aria-label="Envoyer le vocal"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div>
+    </section>
+
+    <!-- profil -->
+    <section class="pane pane-profile" id="pane-profile" hidden></section>
+
+    <!-- réglages -->
+    <section class="pane pane-settings" id="pane-settings" hidden></section>
+  </main>
+
+  <nav class="tabbar" id="tabbar" aria-label="Navigation">
+    <button data-tab="messages" aria-current="true"><span class="ico"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg><i class="tab-badge" id="tab-badge" hidden></i></span><span>Messages</span></button>
+    <button data-tab="discover"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></span><span>Découvrir</span></button>
+    <button data-tab="me"><span class="ico" id="tab-me-ico"></span><span>Profil</span></button>
+    <button data-tab="settings"><span class="ico"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg></span><span>Réglages</span></button>
+  </nav>
 </div>
 
-<!-- ============ APPEL ENTRANT ============ -->
+<!-- fenêtre générique -->
+<div class="modal" id="modal" role="dialog" aria-modal="true" hidden>
+  <div class="modal-card" id="modal-card"></div>
+</div>
+
+<!-- visionneuse photo -->
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
+  <button class="lb-close icon-btn" id="lb-close" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <img id="lb-img" alt="">
+  <div class="lb-cap" id="lb-cap"></div>
+</div>
+
+<!-- appel entrant -->
 <div class="incoming" id="incoming" role="dialog" aria-modal="true" aria-labelledby="in-name-label" hidden>
   <div class="incoming-card">
     <div class="pulse-av" id="in-av"></div>
     <p class="mono" id="in-kind">Appel vidéo entrant</p>
     <h2 id="in-name-label"></h2>
     <div class="incoming-actions">
-      <button class="round decline" id="in-decline" aria-label="Refuser">
-        <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-      </button>
-      <button class="round accept" id="in-accept" aria-label="Répondre">
-        <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-      </button>
+      <button class="round decline" id="in-decline" aria-label="Refuser"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
+      <button class="round accept" id="in-accept" aria-label="Répondre"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
     </div>
   </div>
 </div>
 
-<!-- ============ EN APPEL ============ -->
+<!-- en appel -->
 <div class="call" id="call" role="dialog" aria-modal="true" aria-label="Appel en cours" hidden>
   <video id="remote" autoplay playsinline></video>
-  <div class="call-audio" id="call-audio-view">
-    <div class="pulse-av" id="call-av"></div>
-  </div>
-  <header class="call-top">
-    <div>
-      <b id="call-name"></b>
-      <span class="mono" id="call-status">Appel…</span>
-    </div>
-  </header>
+  <div class="call-audio" id="call-audio-view"><div class="pulse-av" id="call-av"></div></div>
+  <header class="call-top"><div><b id="call-name"></b><span class="mono" id="call-status">Appel…</span></div></header>
   <video id="local" autoplay playsinline muted></video>
   <footer class="call-controls">
-    <button class="round ctl" id="c-mute" aria-pressed="false" aria-label="Couper le micro">
-      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg>
-    </button>
-    <button class="round ctl" id="c-cam" aria-pressed="false" aria-label="Couper la caméra">
-      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/><path class="slash" d="M3 3l18 18"/></svg>
-    </button>
-    <button class="round decline" id="c-end" aria-label="Raccrocher">
-      <svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg>
-    </button>
+    <button class="round ctl" id="c-mute" aria-pressed="false" aria-label="Couper le micro"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></button>
+    <button class="round ctl" id="c-cam" aria-pressed="false" aria-label="Couper la caméra"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/><path class="slash" d="M3 3l18 18"/></svg></button>
+    <button class="round decline" id="c-end" aria-label="Raccrocher"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/></svg></button>
   </footer>
 </div>
 
