@@ -118,41 +118,74 @@ const iBlocked = new Map(); // id -> true si je l'ai bloqué
 const app = () => $('app');
 
 /* ================= AUTH ================= */
-let mode = 'login';
+let mode = 'login';     // login | signup | forgot | reset
+let resetFor = '';
+const TEXTS = {
+  login:  ['Content de te revoir', 'Connecte-toi pour retrouver tes discussions.', 'Se connecter'],
+  signup: ['Crée ton compte', 'Ça prend dix secondes.', 'Créer mon compte'],
+  forgot: ['Mot de passe oublié', 'Écris ton pseudo ou ton e-mail, on t’envoie un code.', 'Envoyer le code'],
+  reset:  ['Nouveau mot de passe', 'Entre le code reçu par e-mail et choisis un nouveau mot de passe.', 'Changer le mot de passe']
+};
 function setMode(m) {
   mode = m;
-  document.querySelector('.tabs').dataset.mode = m;
-  $('tab-login').setAttribute('aria-selected', m === 'login');
-  $('tab-signup').setAttribute('aria-selected', m === 'signup');
-  $('f-name').hidden = m !== 'signup';
-  $('pw-hint').hidden = m !== 'signup';
-  $('in-password').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
-  $('auth-submit').firstElementChild.textContent = m === 'signup' ? 'Créer mon compte' : 'Se connecter';
-  $('auth-error').hidden = true;
+  const t = TEXTS[m], sign = m === 'signup', forgot = m === 'forgot', reset = m === 'reset', log = m === 'login';
+  $('auth-title').textContent = t[0]; $('auth-sub').textContent = t[1];
+  $('auth-tabs').dataset.mode = m === 'signup' ? 'signup' : 'login';
+  $('auth-tabs').hidden = forgot || reset;
+  $('tab-login').setAttribute('aria-selected', !sign);
+  $('tab-signup').setAttribute('aria-selected', sign);
+  $('f-name').hidden = !sign;
+  $('f-user').hidden = reset;
+  $('user-label').textContent = forgot ? 'Pseudo ou e-mail' : 'Pseudo';
+  $('in-username').placeholder = forgot ? 'ton_pseudo ou toi@mail.com' : 'ton_pseudo';
+  $('f-code').hidden = !reset;
+  $('f-pass').hidden = forgot;
+  $('pass-label').textContent = reset ? 'Nouveau mot de passe' : 'Mot de passe';
+  $('pw-hint').hidden = !(sign || reset);
+  $('forgot-link').hidden = !log;
+  $('auth-back').hidden = !(forgot || reset);
+  $('in-password').autocomplete = (sign || reset) ? 'new-password' : 'current-password';
+  $('auth-submit').firstElementChild.textContent = t[2];
+  $('auth-error').hidden = true; $('auth-info').hidden = true;
   document.querySelectorAll('.auth-form input').forEach(i => i.removeAttribute('aria-invalid'));
-  (m === 'signup' ? $('in-name') : $('in-username')).focus();
+  (sign ? $('in-name') : reset ? $('in-code') : $('in-username')).focus();
 }
-document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('forgot-link').onclick = () => setMode('forgot');
+$('auth-back').onclick = () => setMode('login');
 $('pw-toggle').onclick = () => {
   const i = $('in-password'), show = i.type === 'password';
   i.type = show ? 'text' : 'password';
   $('pw-toggle').textContent = show ? 'Cacher' : 'Voir';
 };
-$('in-username').addEventListener('input', e => { e.target.value = e.target.value.replace(/[^a-zA-Z0-9._]/g, '').toLowerCase(); });
+$('in-code').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
 $('auth-form').onsubmit = async e => {
   e.preventDefault();
   const btn = $('auth-submit'), err = $('auth-error');
   if (btn.getAttribute('aria-busy') === 'true') return;
   document.querySelectorAll('.auth-form input').forEach(i => i.removeAttribute('aria-invalid'));
-  err.hidden = true; btn.setAttribute('aria-busy', 'true');
+  err.hidden = true; $('auth-info').hidden = true; btn.setAttribute('aria-busy', 'true');
   try {
-    const body = { username: $('in-username').value, password: $('in-password').value };
-    if (mode === 'signup') body.name = $('in-name').value;
-    const { user } = await api(mode === 'signup' ? '/api/signup' : '/api/login', body);
-    enter(user);
+    if (mode === 'forgot') {
+      const ident = $('in-username').value.trim();
+      const r = await api('/api/password/forgot', { identifier: ident });
+      resetFor = ident;
+      setMode('reset');
+      $('auth-info').textContent = r.hint ? `Code envoyé à ${r.hint}. Pense à regarder tes spams.` : 'Si ce compte a un e-mail confirmé, un code vient d’être envoyé.';
+      $('auth-info').hidden = false;
+      if (r.debugCode) { $('in-code').value = r.debugCode; }
+    } else if (mode === 'reset') {
+      const { user } = await api('/api/password/reset', { identifier: resetFor, code: $('in-code').value, password: $('in-password').value }).then(async () => api('/api/me').then(d => ({ user: { ...d.user, bio: d.bio, email: d.email } })));
+      enter(user);
+    } else {
+      const body = { username: $('in-username').value.trim().replace(/^@/, ''), password: $('in-password').value };
+      if (mode === 'signup') body.name = $('in-name').value;
+      const { user } = await api(mode === 'signup' ? '/api/signup' : '/api/login', body);
+      enter(user, null, mode === 'signup');
+    }
   } catch (ex) {
-    err.textContent = ex.message; err.hidden = false;
-    const f = ex.field ? $('in-' + ex.field) : null;
+    err.textContent = ex.message; err.hidden = false; $('auth-info').hidden = true;
+    const f = ex.field ? ($('in-' + ex.field)) : null;
     if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
     const form = $('auth-form'); form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
   } finally { btn.removeAttribute('aria-busy'); }
@@ -163,11 +196,11 @@ async function boot() {
   try {
     const first = await window.__me;
     if (!first) throw 0;
-    await enter({ ...first.user, bio: first.bio }, await window.__cv);
+    await enter({ ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail }, await window.__cv);
   } catch { $('auth').hidden = false; setMode('login'); }
   const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
 }
-async function enter(user, pre) {
+async function enter(user, pre, fresh) {
   me = user;
   $('auth').hidden = true; app().hidden = false;
   refreshMeIcon();
@@ -175,6 +208,7 @@ async function enter(user, pre) {
   try { await loadConvos(pre); } catch {}
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
+  if (fresh) setTimeout(() => emailModal(true), 700);
 }
 function refreshMeIcon() { $('tab-me-ico').replaceChildren(avatar(me, 26, false)); }
 const isDesktop = () => matchMedia('(min-width:821px)').matches;
@@ -769,6 +803,51 @@ function confirmModal(title, msg, label, danger) {
   });
 }
 
+/* ================= E-MAIL DE RÉCUPÉRATION ================= */
+function emailModal(fresh) {
+  if (me.email) return;
+  const status = h('p', { class: 'form-error', hidden: true });
+  const email = h('input', { type: 'email', placeholder: 'toi@mail.com', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', value: me.pendingEmail || '' });
+  const code = h('input', { placeholder: '123456', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6' });
+  code.oninput = () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); };
+  const fail = m => { status.textContent = m; status.hidden = false; };
+  const go = h('button', { class: 'btn-small grow primary', text: 'Envoyer le code' });
+  const later = h('button', { class: 'btn-small', text: fresh ? 'Plus tard' : 'Annuler', onclick: closeModal });
+  const step1 = h('div', {},
+    h('h3', { text: 'Protège ton compte' }),
+    h('p', { class: 'm-text', text: 'Ajoute ton e-mail pour ne jamais perdre l’accès à ton compte et pouvoir changer ton mot de passe si tu l’oublies. On t’envoie un code pour vérifier que c’est bien toi.' }),
+    h('label', { class: 'field' }, h('span', { text: 'Adresse e-mail' }), email), status,
+    h('div', { class: 'modal-actions' }, later, go));
+  const go2 = h('button', { class: 'btn-small grow primary', text: 'Vérifier' });
+  const step2 = (sentTo, note) => h('div', {},
+    h('h3', { text: 'Entre le code' }),
+    h('p', { class: 'm-text', text: `On a envoyé un code à ${sentTo}. Il est valable 10 minutes.` }),
+    note ? h('p', { class: 'm-text', style: 'color:var(--blue)', text: note }) : null,
+    h('label', { class: 'field' }, h('span', { text: 'Code à 6 chiffres' }), code), status,
+    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Changer d’e-mail', onclick: () => { status.hidden = true; openModal(step1); } }), go2));
+  go.onclick = async () => {
+    status.hidden = true; go.disabled = true;
+    try {
+      const v = email.value.trim();
+      const r = await api('/api/email/request', { email: v });
+      me.pendingEmail = v;
+      openModal(step2(v, r.debugCode ? 'Mode test, code : ' + r.debugCode : ''));
+    } catch (ex) { fail(ex.message); } finally { go.disabled = false; }
+  };
+  go2.onclick = async () => {
+    status.hidden = true; go2.disabled = true;
+    try {
+      const r = await api('/api/email/verify', { code: code.value });
+      me.email = r.email; me.pendingEmail = null;
+      closeModal(); toast('E-mail confirmé ✓');
+      if (tab === 'settings') renderSettings(); else if (tab === 'me') openProfile(me.username, null);
+    } catch (ex) { fail(ex.message); } finally { go2.disabled = false; }
+  };
+  email.onkeydown = e => { if (e.key === 'Enter') go.click(); };
+  code.onkeydown = e => { if (e.key === 'Enter') go2.click(); };
+  openModal(step1);
+}
+
 /* ================= PROFIL ================= */
 const profCache = new Map(), profInflight = new Map();
 let profNow = null;
@@ -852,6 +931,7 @@ function renderProfile(p, posts) {
     h('div', { class: 'p-wrap' }, hero,
       p.bio ? h('p', { class: 'p-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'p-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
       counts, actions,
+      (p.isMe && !me.email) ? h('button', { class: 'p-secure', onclick: () => emailModal(false) }, h('b', { text: 'Protège ton compte' }), h('span', { text: 'Ajoute ton e-mail pour ne jamais perdre l’accès.' })) : null,
       p.blocked ? h('p', { class: 'p-note', text: 'Tu as bloqué cette personne. Elle ne peut plus t’écrire ni t’appeler.' }) : null,
       h('div', { class: 'p-sec' }, h('span', { text: 'Publications' })), grid));
 }
@@ -958,7 +1038,8 @@ function renderSettings() {
       h('button', { class: 's-row link', onclick: () => setTab('me') }, avatar(me, 44, false),
         h('div', { class: 'grow' }, h('b', { text: me.name }), h('small', { class: 'mono', text: '@' + me.username })),
         h('span', { class: 'mono', style: 'color:var(--muted)', text: 'Voir ›' })),
-      h('button', { class: 's-row link', onclick: async () => { await openProfileThenEdit(); } }, h('div', { class: 'grow', text: 'Modifier le profil' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' }))),
+      h('button', { class: 's-row link', onclick: async () => { await openProfileThenEdit(); } }, h('div', { class: 'grow', text: 'Modifier le profil' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' })),
+      h('button', { class: 's-row link', onclick: () => emailModal(false) }, h('div', { class: 'grow' }, h('span', { text: 'E-mail de récupération' }), h('small', { text: me.email || 'Pas encore ajouté, ton compte n’est pas protégé' })), me.email ? h('span', { class: 'pill blue', text: 'Confirmé' }) : h('span', { class: 'mono', style: 'color:var(--blue)', text: 'Ajouter' }))),
     h('div', { class: 's-label', text: 'Qualité' }),
     h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Qualité des envois' }), h('small', { text: 'Maximale : photos et vidéos envoyées sans aucune perte. Normale : plus légères, plus rapides.' })), qualitySeg())),
     h('div', { class: 's-label', text: 'Apparence' }),

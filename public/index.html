@@ -14,10 +14,6 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0b0f" media="(prefers-color-scheme: dark)">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,500..900&family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;500&display=swap"></noscript>
 <link rel="stylesheet" href="/app.css">
 <script>try{var t=localStorage.getItem('clik-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}
 // on lance tout de suite les premières requêtes, sans attendre le reste de la page
@@ -25,7 +21,7 @@ window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(
 window.__cv=window.__me.then(function(m){return m?fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null}):null});</script>
 </head>
 <body>
-<div class="splash" id="splash" aria-hidden="true"><svg viewBox="0 0 512 512" width="72" height="72"><path d="M373.8 157.2 A154 154 0 1 0 373.8 354.8" fill="none" stroke="currentColor" stroke-width="40" stroke-linecap="round"/><circle cx="408" cy="256" r="40" fill="#2438ff"/></svg></div>
+<div class="splash" id="splash" aria-hidden="true"><i></i></div>
 
 <!-- logo réutilisable -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -54,54 +50,49 @@ window.__cv=window.__me.then(function(m){return m?fetch('/api/conversations').th
 
 <!-- ============ CONNEXION / INSCRIPTION ============ -->
 <main id="auth" class="auth" hidden>
-  <section class="auth-art" aria-hidden="true">
-    <div class="ring-stage">
-      <svg class="ring" viewBox="0 0 512 512">
-        <path d="M373.8 157.2 A154 154 0 1 0 373.8 354.8" fill="none" stroke="url(#chrome)" stroke-width="70"/>
-      </svg>
-      <span class="ring-dot"></span>
-    </div>
-    <p class="auth-line">Parle.<br>Appelle.<br><em>C’est tout.</em></p>
-    <p class="auth-foot mono">messages · audio · vidéo</p>
-  </section>
+  <div class="auth-box">
+    <h1 class="auth-title" id="auth-title">Content de te revoir</h1>
+    <p class="auth-sub" id="auth-sub">Connecte-toi pour retrouver tes discussions.</p>
 
-  <section class="auth-panel">
-    <svg class="auth-logo" role="img" aria-label="clik"><use href="#wordmark"/></svg>
-
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tab-login" aria-selected="true" data-mode="login">Se connecter</button>
-      <button role="tab" id="tab-signup" aria-selected="false" data-mode="signup">Créer un compte</button>
-      <span class="tab-ink"></span>
+    <div class="tabs" role="tablist" id="auth-tabs" data-mode="login">
+      <button role="tab" id="tab-login" aria-selected="true" data-mode="login">Connexion</button>
+      <button role="tab" id="tab-signup" aria-selected="false" data-mode="signup">Inscription</button>
     </div>
 
     <form id="auth-form" class="auth-form" novalidate>
       <label class="field" id="f-name" hidden>
         <span>Nom</span>
-        <input id="in-name" name="name" autocomplete="name" maxlength="40" placeholder="Amara Okafor">
+        <input id="in-name" name="name" autocomplete="name" maxlength="40" placeholder="Ton nom">
       </label>
-      <label class="field">
-        <span>Pseudo</span>
-        <div class="at"><b>@</b><input id="in-username" name="username" autocomplete="username" maxlength="20" placeholder="amara" autocapitalize="none" spellcheck="false"></div>
+      <label class="field" id="f-user">
+        <span id="user-label">Pseudo</span>
+        <input id="in-username" name="username" autocomplete="username" maxlength="60" placeholder="ton_pseudo" autocapitalize="none" spellcheck="false">
       </label>
-      <label class="field">
-        <span>Mot de passe</span>
+      <label class="field" id="f-code" hidden>
+        <span>Code reçu par e-mail</span>
+        <input id="in-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+      </label>
+      <label class="field" id="f-pass">
+        <span id="pass-label">Mot de passe</span>
         <div class="pw">
-          <input id="in-password" name="password" type="password" autocomplete="current-password" placeholder="••••••••">
+          <input id="in-password" name="password" type="password" autocomplete="current-password" placeholder="Mot de passe">
           <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Afficher le mot de passe">Voir</button>
         </div>
         <small class="hint" id="pw-hint" hidden>8 caractères minimum</small>
       </label>
+      <button type="button" class="link-btn" id="forgot-link">Mot de passe oublié ?</button>
       <p class="form-error" id="auth-error" role="alert" hidden></p>
+      <p class="form-info" id="auth-info" hidden></p>
       <button class="btn-primary" id="auth-submit" type="submit"><span>Se connecter</span></button>
+      <button type="button" class="link-btn center" id="auth-back" hidden>Retour à la connexion</button>
     </form>
-  </section>
+  </div>
 </main>
 
 <!-- ============ APPLICATION ============ -->
 <div id="app" class="app" data-tab="messages" data-view="list" hidden>
   <aside class="side" id="side">
     <header class="side-head">
-      <svg class="side-logo" role="img" aria-label="clik"><use href="#wordmark"/></svg>
       <h1 class="side-title" id="side-title">Messages</h1>
     </header>
     <div class="search">
@@ -116,10 +107,6 @@ window.__cv=window.__me.then(function(m){return m?fetch('/api/conversations').th
   <main class="main" id="main">
     <!-- rien d'ouvert -->
     <div class="pane pane-empty" id="pane-empty">
-      <div class="empty-mark">
-        <svg viewBox="0 0 512 512"><path d="M373.8 157.2 A154 154 0 1 0 373.8 354.8" fill="none" stroke="currentColor" stroke-width="40"/></svg>
-        <span></span>
-      </div>
       <p id="empty-text">Choisis une discussion pour commencer.</p>
     </div>
 

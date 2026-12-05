@@ -52,7 +52,7 @@ async function userFromRequest(env, req) {
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
   if (!r) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
@@ -172,6 +172,52 @@ function mediaOfRow(row) {
 const dropMedia = async (env, row, owner) => { for (const id of mediaOfRow(row)) { try { await hub(env).deleteMedia(id, owner); } catch {} } };
 const parseMeta = r => { let m = null; try { m = r.meta ? JSON.parse(r.meta) : null; } catch {} return m; };
 
+
+/* ---------- e-mail + codes ---------- */
+const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
+const sha = async t => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t))));
+async function sendMail(env, to, subject, text) {
+  if (!env.RESEND_API_KEY) return { ok: false, missing: true };
+  const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px;color:#111;max-width:420px"><p>${text.replace(/\n/g, '<br>')}</p></div>`;
+  try {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: env.MAIL_FROM || 'Clik <onboarding@resend.dev>', to: [to], subject, text, html })
+    });
+    return { ok: r.ok };
+  } catch { return { ok: false }; }
+}
+// crée un code à 6 chiffres (1 par minute max), l'envoie, renvoie { error } ou { ok }
+async function issueCode(env, user, email, purpose) {
+  const last = await env.DB.prepare('SELECT created FROM codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1').bind(user.id, purpose).first();
+  if (last && now() - last.created < 45e3) return { error: 'Attends un peu avant de redemander un code.', status: 429 };
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose),
+    env.DB.prepare('INSERT INTO codes(user_id, email, purpose, hash, expires, created) VALUES (?,?,?,?,?,?)').bind(user.id, email, purpose, await sha(`${code}:${user.id}:${email}`), now() + 10 * 60e3, now())
+  ]);
+  const subject = purpose === 'reset' ? `Ton code Clik : ${code}` : `Ton code de vérification Clik : ${code}`;
+  const text = purpose === 'reset'
+    ? `Voici ton code pour changer ton mot de passe Clik :\n\n${code}\n\nIl est valable 10 minutes. Si ce n’est pas toi, ignore ce message.`
+    : `Voici ton code pour confirmer ton e-mail sur Clik :\n\n${code}\n\nIl est valable 10 minutes.`;
+  const m = await sendMail(env, email, subject, text);
+  if (!m.ok) {
+    if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
+    return { error: m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik.' : 'Impossible d’envoyer l’e-mail pour le moment.', status: 503 };
+  }
+  return env.MAIL_DEBUG === '1' ? { ok: true, debugCode: code } : { ok: true };
+}
+// vérifie un code (5 essais max) ; renvoie la ligne si bon, sinon null
+async function checkCode(env, userId, purpose, code) {
+  const row = await env.DB.prepare('SELECT * FROM codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1').bind(userId, purpose).first();
+  if (!row || row.expires < now() || row.tries >= 5) return null;
+  await env.DB.prepare('UPDATE codes SET tries = tries + 1 WHERE id = ?').bind(row.id).run();
+  if (await sha(`${String(code || '').trim()}:${userId}:${row.email}`) !== row.hash) return null;
+  await env.DB.prepare('DELETE FROM codes WHERE id = ?').bind(row.id).run();
+  return row;
+}
+
 /* ---------- API ---------- */
 async function api(req, env, url) {
   const path = url.pathname;
@@ -196,10 +242,44 @@ async function api(req, env, url) {
 
   if (path === '/api/login' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
-    const username = String(body.username || '').trim().replace(/^@/, '');
+    const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
     if (!u || !(await hub(env).verify(String(body.password || ''), u.pass))) return err('Pseudo ou mot de passe incorrect.', 401);
     return json({ user: publicUser(u) }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
+  }
+
+
+  // mot de passe oublié : on envoie un code si le compte a un e-mail confirmé (réponse toujours identique)
+  if (path === '/api/password/forgot' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const id = String(body.identifier || '').trim().replace(/^@/, '').toLowerCase();
+    if (!id) return err('Écris ton pseudo ou ton e-mail.', 400);
+    const u = await env.DB.prepare('SELECT id, email FROM users WHERE (username = ?1 OR (email = ?1 AND email_ok = 1)) AND email_ok = 1 LIMIT 1').bind(id).first();
+    if (u) {
+      const r = await issueCode(env, u, u.email, 'reset');
+      if (r.error && r.status === 503) return err(r.error, 503);
+      const hint = u.email.replace(/^(.).*(@.*)$/, '$1•••$2');
+      return json({ ok: true, hint, ...(r.debugCode ? { debugCode: r.debugCode } : {}) });
+    }
+    const exists = await env.DB.prepare('SELECT 1 FROM users WHERE username = ?').bind(id).first();
+    if (exists) return err('Ce compte n’a pas d’e-mail confirmé, impossible de récupérer le mot de passe.', 400);
+    return json({ ok: true });
+  }
+  if (path === '/api/password/reset' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const id = String(body.identifier || '').trim().replace(/^@/, '').toLowerCase();
+    const password = String(body.password || '');
+    if (password.length < 8) return err('Mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    const u = await env.DB.prepare('SELECT id FROM users WHERE (username = ?1 OR (email = ?1 AND email_ok = 1)) AND email_ok = 1 LIMIT 1').bind(id).first();
+    const ok = u && await checkCode(env, u.id, 'reset', body.code);
+    if (!ok) return err('Code incorrect ou expiré.', 400, { field: 'code' });
+    const pass = await hub(env).hash(password);
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET pass = ? WHERE id = ?').bind(pass, u.id),
+      env.DB.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id)
+    ]);
+    sessionCache.clear();
+    return json({ ok: true }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
   }
 
   const me = await userFromRequest(env, req);
@@ -212,7 +292,29 @@ async function api(req, env, url) {
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
 
-  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio });
+
+  if (path === '/api/email/request' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const email = String(body.email || '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email)) return err('Cette adresse e-mail n’a pas l’air correcte.', 400, { field: 'email' });
+    if (await db.prepare('SELECT 1 FROM users WHERE email = ? AND email_ok = 1 AND id != ?').bind(email, me.id).first()) return err('Cet e-mail est déjà utilisé par un autre compte.', 409, { field: 'email' });
+    const r = await issueCode(env, me, email, 'verify');
+    if (r.error) return err(r.error, r.status || 400);
+    await db.prepare('UPDATE users SET email = ?, email_ok = 0 WHERE id = ?').bind(email, me.id).run();
+    sessionCache.delete(me.token);
+    return json({ ok: true, ...(r.debugCode ? { debugCode: r.debugCode } : {}) });
+  }
+  if (path === '/api/email/verify' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const row = await checkCode(env, me.id, 'verify', body.code);
+    if (!row) return err('Code incorrect ou expiré.', 400, { field: 'code' });
+    try { await db.prepare('UPDATE users SET email = ?, email_ok = 1 WHERE id = ?').bind(row.email, me.id).run(); }
+    catch { return err('Cet e-mail est déjà utilisé par un autre compte.', 409); }
+    sessionCache.delete(me.token);
+    return json({ ok: true, email: row.email });
+  }
+
+  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null });
 
   if (path === '/api/config') {
     const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
