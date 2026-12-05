@@ -385,7 +385,7 @@ async function api(req, env, url) {
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(p.id, me.id),
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
-      db.prepare('SELECT id, media, caption, meta, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(p.id),
+      db.prepare("SELECT id, media, caption, meta, created, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60").bind(p.id),
     ]);
     return json({ profile: {
       ...publicUser(p), bio: p.bio, created: p.created, isMe,
@@ -479,7 +479,7 @@ async function api(req, env, url) {
   if (path === '/api/posts/delete' && req.method === 'POST') {
     const post = await db.prepare('SELECT id, media, meta FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
     if (!post) return err('Publication introuvable.', 404);
-    await db.prepare('DELETE FROM posts WHERE id = ?').bind(post.id).run();
+    await db.batch([db.prepare('DELETE FROM posts WHERE id = ?').bind(post.id), db.prepare("DELETE FROM comments WHERE kind = 'post' AND target = ?").bind(post.id)]);
     await dropMedia(env, post, me.id);
     return json({ ok: true });
   }
@@ -503,14 +503,14 @@ async function api(req, env, url) {
   if (path === '/api/stories' && req.method === 'GET') {
     const old = await db.prepare('SELECT id, user_id, media, meta FROM stories WHERE created < ? LIMIT 20').bind(now() - STORY_HOURS * 3600e3).all();
     for (const o of old.results) { await db.prepare('DELETE FROM stories WHERE id = ?').bind(o.id).run(); await dropMedia(env, o, o.user_id); }
-    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.meta, s.created, u.id AS uid, u.username, u.name, u.avatar
+    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.meta, s.created, (SELECT COUNT(*) FROM story_likes WHERE story_id = s.id) AS likes, EXISTS(SELECT 1 FROM story_likes WHERE story_id = s.id AND user_id = ?2) AS liked, u.id AS uid, u.username, u.name, u.avatar
       FROM stories s JOIN users u ON u.id = s.user_id
       WHERE s.created >= ?1 AND (s.user_id = ?2 OR s.user_id IN (SELECT followee FROM follows WHERE follower = ?2)) AND ${NOT_BLOCKED('s.user_id')}
       ORDER BY s.id ASC LIMIT 300`).bind(now() - STORY_HOURS * 3600e3, me.id).all();
     const groups = new Map();
     for (const r of results) {
       if (!groups.has(r.uid)) groups.set(r.uid, { user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar }, stories: [] });
-      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created });
+      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created, likes: r.likes, liked: !!r.liked });
     }
     const list = [...groups.values()].sort((a, b) => (a.user.id === me.id ? -1 : b.user.id === me.id ? 1 : b.stories[b.stories.length - 1].id - a.stories[a.stories.length - 1].id));
     return json({ groups: list });
@@ -518,8 +518,58 @@ async function api(req, env, url) {
   if (path === '/api/stories/delete' && req.method === 'POST') {
     const st = await db.prepare('SELECT id, media, meta FROM stories WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
     if (!st) return err('Story introuvable.', 404);
-    await db.prepare('DELETE FROM stories WHERE id = ?').bind(st.id).run();
+    await db.batch([db.prepare('DELETE FROM stories WHERE id = ?').bind(st.id), db.prepare('DELETE FROM story_likes WHERE story_id = ?').bind(st.id)]);
     await dropMedia(env, st, me.id);
+    return json({ ok: true });
+  }
+
+
+  /* ----- j'aime sur les stories ----- */
+  if (path === '/api/stories/like' && req.method === 'POST') {
+    const id = Number(body.id);
+    const st = await db.prepare(`SELECT s.user_id FROM stories s WHERE s.id = ?1 AND s.created >= ?3 AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id, now() - STORY_HOURS * 3600e3).first();
+    if (!st) return err('Story introuvable.', 404);
+    const like = body.like !== false;
+    const [w, cnt] = await db.batch([
+      like ? db.prepare('INSERT OR IGNORE INTO story_likes(story_id, user_id) VALUES (?,?)').bind(id, me.id) : db.prepare('DELETE FROM story_likes WHERE story_id = ? AND user_id = ?').bind(id, me.id),
+      db.prepare('SELECT COUNT(*) AS n FROM story_likes WHERE story_id = ?').bind(id)
+    ]);
+    if (like && w.meta.changes && st.user_id !== me.id) { try { await hub(env).notify(st.user_id, 'story:like', { from: publicUser(me) }); } catch {} }
+    return json({ liked: like, likes: cnt.results[0].n });
+  }
+
+  /* ----- commentaires (reels et publications) ----- */
+  const commentTarget = async (kind, id) => {
+    const table = kind === 'reel' ? 'reels' : kind === 'post' ? 'posts' : null;
+    if (!table || !id) return null;
+    return db.prepare(`SELECT t.user_id FROM ${table} t WHERE t.id = ?1 AND ${NOT_BLOCKED('t.user_id')}`).bind(id, me.id).first();
+  };
+  if (path === '/api/comments' && req.method === 'GET') {
+    const kind = url.searchParams.get('kind'), id = Number(url.searchParams.get('id'));
+    const t = await commentTarget(kind, id);
+    if (!t) return err('Introuvable.', 404);
+    const { results } = await db.prepare(`SELECT c.id, c.body, c.created, u.id AS uid, u.username, u.name, u.avatar FROM comments c JOIN users u ON u.id = c.user_id
+      WHERE c.kind = ?1 AND c.target = ?3 AND ${NOT_BLOCKED('c.user_id')} ORDER BY c.id DESC LIMIT 100`).bind(kind, me.id, id).all();
+    return json({ comments: results.reverse().map(c => ({ id: c.id, body: c.body, created: c.created, user: { id: c.uid, username: c.username, name: c.name, avatar: c.avatar }, canDelete: c.uid === me.id || t.user_id === me.id })) });
+  }
+  if (path === '/api/comments' && req.method === 'POST') {
+    const kind = body.kind, id = Number(body.id);
+    const text = String(body.body || '').trim().slice(0, 300);
+    if (!text) return err('Écris quelque chose.');
+    const t = await commentTarget(kind, id);
+    if (!t) return err('Introuvable.', 404);
+    if (t.user_id !== me.id && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, t.user_id).first()) return err('Impossible de commenter.', 403);
+    const c = await db.prepare('INSERT INTO comments(kind, target, user_id, body, created) VALUES (?,?,?,?,?) RETURNING id, created').bind(kind, id, me.id, text, now()).first();
+    if (t.user_id !== me.id) { try { await hub(env).notify(t.user_id, 'comment', { from: publicUser(me), kind, text: text.slice(0, 80) }); } catch {} }
+    return json({ comment: { id: c.id, body: text, created: c.created, user: publicUser(me), canDelete: true } });
+  }
+  if (path === '/api/comments/delete' && req.method === 'POST') {
+    const c = await db.prepare('SELECT id, kind, target, user_id FROM comments WHERE id = ?').bind(Number(body.id)).first();
+    if (!c) return json({ ok: true });
+    let ok = c.user_id === me.id;
+    if (!ok) { const o = await db.prepare(`SELECT user_id FROM ${c.kind === 'reel' ? 'reels' : 'posts'} WHERE id = ?`).bind(c.target).first(); ok = o && o.user_id === me.id; }
+    if (!ok) return err('Non autorisé.', 403);
+    await db.prepare('DELETE FROM comments WHERE id = ?').bind(c.id).run();
     return json({ ok: true });
   }
 
@@ -534,11 +584,11 @@ async function api(req, env, url) {
   if (path === '/api/reels' && req.method === 'GET') {
     const before = Number(url.searchParams.get('before')) || 9e15;
     const { results } = await db.prepare(`SELECT r.id, r.media, r.caption, r.created, u.id AS uid, u.username, u.name, u.avatar,
-      (SELECT COUNT(*) FROM reel_likes WHERE reel_id = r.id) AS likes,
+      (SELECT COUNT(*) FROM reel_likes WHERE reel_id = r.id) AS likes, (SELECT COUNT(*) FROM comments WHERE kind = 'reel' AND target = r.id) AS comments,
       EXISTS(SELECT 1 FROM reel_likes WHERE reel_id = r.id AND user_id = ?2) AS liked
       FROM reels r JOIN users u ON u.id = r.user_id
       WHERE r.id < ?1 AND ${NOT_BLOCKED('r.user_id')} ORDER BY r.id DESC LIMIT 12`).bind(before, me.id).all();
-    return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
+    return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, comments: r.comments, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
   }
   if (path === '/api/reels/like' && req.method === 'POST') {
     // 2 allers-retours seulement : (1) le reel existe et personne n'a bloqué personne, (2) on enregistre et on compte d'un coup
@@ -559,6 +609,7 @@ async function api(req, env, url) {
     if (!r) return err('Reel introuvable.', 404);
     await db.prepare('DELETE FROM reels WHERE id = ?').bind(r.id).run();
     await db.prepare('DELETE FROM reel_likes WHERE reel_id = ?').bind(r.id).run();
+    await db.prepare("DELETE FROM comments WHERE kind = 'reel' AND target = ?").bind(r.id).run();
     await hub(env).deleteMedia(r.media, me.id);
     return json({ ok: true });
   }

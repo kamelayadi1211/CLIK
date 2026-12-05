@@ -38,6 +38,8 @@ const ICONS = {
   vol: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6"/>',
   volx: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="m17 9 4 6M21 9l-4 6"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
+  send: '<path d="M4 12 20 4l-5 16-3-7z"/>',
 };
 const FILLED = {
   play: '<path d="M7 4v16l13-8z"/>',
@@ -314,6 +316,8 @@ function connect() {
   });
   socket.on('typing', ({ from }) => showTyping(from));
   socket.on('reel:like', ({ from }) => { toast(`❤️ @${from.username} a aimé ton reel`); notify(from, 'a aimé ton reel'); });
+  socket.on('comment', ({ from, kind, text }) => { toast(`💬 @${from.username} a commenté ${kind === 'reel' ? 'ton reel' : 'ta publication'}`); notify(from, 'a commenté : ' + text); });
+  socket.on('story:like', ({ from }) => { toast(`❤️ @${from.username} a aimé ta story`); notify(from, 'a aimé ta story'); });
   socket.on('mention', ({ from, where }) => toast(`@${from.username} t’a cité dans ${where === 'story' ? 'une story' : 'une publication'}`));
   socket.on('call:incoming', onIncoming);
   socket.on('call:accepted', onAccepted);
@@ -1491,6 +1495,7 @@ function showStory() {
     mineStory ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: deleteStory }, ic('trash', 20)) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closeStory }, ic('close', 22))].filter(Boolean));
   $('story-cap').textContent = st.caption || '';
+  paintStoryLike(st, mineStory);
   const box = $('story-media'); box.replaceChildren();
   const meta = st.meta || {};
   ambient($('story'), st.kind === 'image' && st.media ? 'url(' + mu(st.media) + ') center/cover' : (st.media ? BGS[14] : (BGS[meta.bg] || BGS[0])));
@@ -1513,6 +1518,20 @@ function showStory() {
     sv.tick = t => { if (!alive() || sv.paused) return; const p = Math.min(1, (sv.elapsed + t - sv.t0) / D); fill.style.width = p * 100 + '%'; if (p >= 1) nextStory(); else sv.raf = requestAnimationFrame(sv.tick); };
     sv.raf = requestAnimationFrame(sv.tick);
   }
+}
+function paintStoryLike(st, mine) {
+  let b = $('story-like');
+  if (!b) { b = h('button', { id: 'story-like', class: 'story-like' }); $('story').append(b); }
+  b.className = 'story-like' + (st.liked ? ' liked' : '') + (mine ? ' mine' : '');
+  b.replaceChildren(ic('heart', 26), h('span', { text: st.likes || '' }));
+  b.setAttribute('aria-label', mine ? 'J’aime reçus' : 'J’aime');
+  b.onclick = e => {
+    e.stopPropagation();
+    if (mine) return;
+    const want = !st.liked; st.liked = want; st.likes = Math.max(0, (st.likes || 0) + (want ? 1 : -1)); paintStoryLike(st, mine);
+    if (want) toast('❤️ Story aimée');
+    api('/api/stories/like', { id: st.id, like: want }).then(d => { st.liked = d.liked; st.likes = d.likes; paintStoryLike(st, mine); }).catch(ex => { st.liked = !want; st.likes += want ? -1 : 1; paintStoryLike(st, mine); toast(ex.message); });
+  };
 }
 function nextStory() {
   const g = stories[sv.gi];
@@ -1559,6 +1578,9 @@ function showPost() {
   stage.replaceChildren(meta ? renderFrame({ media: po.media, meta }) : h('img', { class: 'plain', src: mu(po.media), alt: po.caption || 'Publication' }));
   const foot = [];
   if (po.caption) foot.push(h('div', { text: po.caption }));
+  const cb = h('button', { class: 'pv-cm' }); const paint = () => cb.replaceChildren(ic('comment', 20), h('span', { text: po.comments ? `${po.comments} commentaire${po.comments > 1 ? 's' : ''}` : 'Commenter' }));
+  paint(); cb.onclick = () => openComments('post', po.id, n => { po.comments = n; paint(); });
+  foot.push(cb);
   if (hasSound) { foot.push(musicChip(meta.music, 'spin')); startMusic(meta.music); }
   $('pview-foot').replaceChildren(...foot);
   $('pview-prev').hidden = i === 0; $('pview-next').hidden = i === list.length - 1;
@@ -1581,6 +1603,51 @@ document.addEventListener('keydown', e => {
   if ($('story').hidden || !sv) return;
   if (e.key === 'Escape') closeStory(); else if (e.key === 'ArrowRight') nextStory(); else if (e.key === 'ArrowLeft') prevStory(); else if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
+
+/* ================= COMMENTAIRES ================= */
+function openComments(kind, id, onCount) {
+  const list = h('div', { class: 'cm-list' });
+  const input = h('input', { placeholder: 'Ajouter un commentaire…', maxlength: '300', autocomplete: 'off', enterkeyhint: 'send' });
+  const send = h('button', { class: 'cm-send', 'aria-label': 'Envoyer', disabled: true }, ic('send', 20));
+  const title = h('b', { text: 'Commentaires' });
+  const close = () => { sheet.classList.add('out'); setTimeout(() => sheet.remove(), 200); };
+  const sheet = h('div', { class: 'cm-sheet', onclick: e => { if (e.target === sheet) close(); } },
+    h('div', { class: 'cm-card' },
+      h('div', { class: 'cm-head' }, h('span', { class: 'cm-grab' }), title, h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: close }, ic('close', 20))),
+      list,
+      h('form', { class: 'cm-form', onsubmit: async e => {
+        e.preventDefault();
+        const text = input.value.trim(); if (!text || send.disabled) return;
+        send.disabled = true;
+        try {
+          const { comment } = await api('/api/comments', { kind, id, body: text });
+          input.value = ''; list.querySelector('.cm-empty')?.remove();
+          list.append(row(comment)); list.scrollTop = list.scrollHeight;
+          count(+1);
+        } catch (ex) { toast(ex.message); }
+        send.disabled = !input.value.trim(); 
+      } }, avatar(me, 32, false), input, send)));
+  let n = 0;
+  const count = d => { n += d; title.textContent = n ? `${n} commentaire${n > 1 ? 's' : ''}` : 'Commentaires'; onCount && onCount(n); };
+  const row = c => {
+    const el = h('div', { class: 'cm-row' }, avatar(c.user, 34, false),
+      h('div', { class: 'cm-body' }, h('div', {}, h('b', { text: c.user.id === me.id ? 'Toi' : c.user.name }), h('small', { text: ' ' + ago(c.created) })), h('p', { text: c.body })),
+      c.canDelete ? h('button', { class: 'icon-btn cm-del', 'aria-label': 'Supprimer', onclick: async () => {
+        try { await api('/api/comments/delete', { id: c.id }); el.remove(); count(-1); if (!list.children.length) list.append(empty()); } catch (ex) { toast(ex.message); }
+      } }, ic('trash', 16)) : null);
+    el.querySelector('.av')?.addEventListener('click', () => { close(); closePost?.(); openProfile(c.user.username, null, c.user); });
+    return el;
+  };
+  const empty = () => h('p', { class: 'cm-empty', text: 'Aucun commentaire. Écris le premier.' });
+  input.oninput = () => { send.disabled = !input.value.trim(); };
+  list.append(h('p', { class: 'cm-empty', text: 'Chargement…' }));
+  $('app').append(sheet);
+  api(`/api/comments?kind=${kind}&id=${id}`).then(d => {
+    list.replaceChildren(...(d.comments.length ? d.comments.map(row) : [empty()]));
+    n = d.comments.length; count(0); list.scrollTop = list.scrollHeight;
+  }).catch(ex => { list.replaceChildren(h('p', { class: 'cm-empty', text: ex.message })); });
+  setTimeout(() => { if (!matchMedia('(pointer:coarse)').matches) input.focus(); }, 250);
+}
 
 /* ================= REELS ================= */
 let reels = [], reelsMore = true, reelsLoading = false, reelsReady = false, reelMuted = false;
@@ -1667,7 +1734,11 @@ function reelNode(r) {
     tapT = setTimeout(() => { tapT = null; if (v.paused) { v.play().catch(() => {}); el.classList.remove('paused'); } else { v.pause(); el.classList.add('paused'); } }, 250);
   });
   const mute = h('button', { class: 'rl-mute', 'aria-label': 'Son', onclick: e => { e.stopPropagation(); reelMuted = !reelMuted; syncMute(); } }, ic(reelMuted ? 'volx' : 'vol', 18));
-  const act = h('div', { class: 'rl-act' }, likeBtn);
+  const cmBtn = h('button', { 'aria-label': 'Commentaires' });
+  const paintCm = () => cmBtn.replaceChildren(ic('comment'), h('span', { text: r.comments || '' }));
+  paintCm();
+  cmBtn.onclick = e => { e.stopPropagation(); openComments('reel', r.id, n => { r.comments = n; paintCm(); }); };
+  const act = h('div', { class: 'rl-act' }, likeBtn, cmBtn);
   if (r.user.id === me.id) act.append(h('button', { 'aria-label': 'Supprimer', onclick: async e => {
     e.stopPropagation();
     if (!await confirmModal('Supprimer ce reel ?', 'Il disparaîtra pour tout le monde.', 'Supprimer', true)) return;
