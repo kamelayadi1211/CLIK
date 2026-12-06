@@ -2,6 +2,7 @@
 // Worker : comptes, profils, abonnements, blocages, publications (base D1).
 // Durable Object « Hub » : temps réel, relais des appels, photos et vocaux, calcul des mots de passe.
 import { DurableObject } from 'cloudflare:workers';
+import { pushTo, vapid } from './push.js';
 
 const SESSION_DAYS = 30;
 const PBKDF2_ITER = 100000;
@@ -52,7 +53,7 @@ async function userFromRequest(env, req) {
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
   if (!r) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
@@ -76,6 +77,9 @@ const isBlocked = async (env, a, b) =>
   !!(await env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
 
 // exclut de la liste les gens bloqués dans un sens ou dans l'autre (?2 = moi)
+const CAN_SEE = col => `(${col} = ?2 OR NOT EXISTS (SELECT 1 FROM users pu WHERE pu.id = ${col} AND pu.private = 1) OR EXISTS (SELECT 1 FROM follows pf WHERE pf.follower = ?2 AND pf.followee = ${col} AND pf.pending = 0))`;
+const STATUS_HOURS = 24;
+const statusOf = u => (u.status_at && now() - u.status_at < STATUS_HOURS * 3600e3 && (u.status_text || u.status_music)) ? { text: u.status_text || '', music: u.status_music ? JSON.parse(u.status_music) : null, at: u.status_at } : null;
 const NOT_BLOCKED = col => `NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = ?2 AND b.blocked = ${col}) OR (b.blocker = ${col} AND b.blocked = ?2))`;
 
 // limite simple des essais de connexion (par instance)
@@ -314,7 +318,7 @@ async function api(req, env, url) {
     return json({ ok: true, email: row.email });
   }
 
-  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null });
+  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, status: statusOf(me) });
 
   if (path === '/api/config') {
     const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
@@ -375,23 +379,25 @@ async function api(req, env, url) {
   let m = path.match(/^\/api\/profile\/([a-z0-9._]{3,20})$/i);
   if (m && req.method === 'GET') {
     // 2 allers-retours seulement vers la base : (1) la personne et si elle m'a bloqué, (2) tout le reste d'un coup
-    const p = await db.prepare(`SELECT ${USER_COLS}, created, EXISTS(SELECT 1 FROM blocks WHERE blocker = users.id AND blocked = ?2) AS blocked_me FROM users WHERE username = ?1`).bind(m[1], me.id).first();
+    const p = await db.prepare(`SELECT ${USER_COLS}, created, private, status_text, status_music, status_at, EXISTS(SELECT 1 FROM blocks WHERE blocker = users.id AND blocked = ?2) AS blocked_me FROM users WHERE username = ?1`).bind(m[1], me.id).first();
     if (!p || p.blocked_me) return err('Profil introuvable.', 404);
     const isMe = p.id === me.id;
     const [followers, following, posts, iFollow, followsMe, iBlocked, list] = await db.batch([
-      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee = ?').bind(p.id),
-      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower = ?').bind(p.id),
+      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE followee = ? AND pending = 0').bind(p.id),
+      db.prepare('SELECT COUNT(*) AS n FROM follows WHERE follower = ? AND pending = 0').bind(p.id),
       db.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?').bind(p.id),
-      db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
-      db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ?').bind(p.id, me.id),
+      db.prepare('SELECT pending AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
+      db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ? AND pending = 0').bind(p.id, me.id),
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
-      db.prepare("SELECT id, media, caption, meta, created, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60").bind(p.id),
+      db.prepare("SELECT id, media, caption, meta, created, pinned, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments FROM posts WHERE user_id = ? ORDER BY pinned DESC, id DESC LIMIT 60").bind(p.id),
     ]);
+    const rel = iFollow.results[0];
+    const canSee = isMe || !p.private || (rel && !rel.x);
     return json({ profile: {
-      ...publicUser(p), bio: p.bio, created: p.created, isMe,
+      ...publicUser(p), bio: p.bio, created: p.created, isMe, private: !!p.private, locked: !canSee, status: statusOf(p),
       followers: followers.results[0].n, following: following.results[0].n, posts: posts.results[0].n,
-      isFollowing: !!iFollow.results.length, followsYou: !!followsMe.results.length, blocked: !!iBlocked.results.length,
-    }, posts: list.results.map(r => ({ ...r, meta: parseMeta(r) })) });
+      isFollowing: !!rel && !rel.x, requested: !!rel && !!rel.x, followsYou: !!followsMe.results.length, blocked: !!iBlocked.results.length,
+    }, posts: canSee ? list.results.map(r => ({ ...r, meta: parseMeta(r) })) : [] });
   }
 
   if (path === '/api/profile' && req.method === 'POST') {
@@ -416,22 +422,43 @@ async function api(req, env, url) {
     const id = Number(body.id);
     if (!id || id === me.id || !(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first())) return err('Utilisateur introuvable.', 404);
     if (await isBlocked(env, me.id, id)) return err('Impossible de s’abonner à ce profil.', 403);
-    const r = await db.prepare('INSERT OR IGNORE INTO follows(follower, followee, created) VALUES (?,?,?)').bind(me.id, id, now()).run();
-    if (r.meta.changes) await hub(env).notify(id, 'follow', { from: publicUser(me) });
-    return json({ ok: true });
+    const target = await db.prepare('SELECT private FROM users WHERE id = ?').bind(id).first();
+    const pending = target.private ? 1 : 0;
+    const r = await db.prepare('INSERT OR IGNORE INTO follows(follower, followee, created, pending) VALUES (?,?,?,?)').bind(me.id, id, now(), pending).run();
+    if (r.meta.changes) await hub(env).notify(id, pending ? 'follow:request' : 'follow', { from: publicUser(me) });
+    return json({ ok: true, requested: !!pending });
   }
   if (path === '/api/unfollow' && req.method === 'POST') {
     await db.prepare('DELETE FROM follows WHERE follower = ? AND followee = ?').bind(me.id, Number(body.id)).run();
     return json({ ok: true });
+  }
+  if (path === '/api/follow/requests') {
+    const { results } = await db.prepare('SELECT u.id, u.username, u.name, u.avatar FROM follows f JOIN users u ON u.id = f.follower WHERE f.followee = ?1 AND f.pending = 1 ORDER BY f.created DESC LIMIT 100').bind(me.id).all();
+    return json({ users: results });
+  }
+  if ((path === '/api/follow/accept' || path === '/api/follow/decline') && req.method === 'POST') {
+    const id = Number(body.id);
+    if (path.endsWith('accept')) {
+      const r = await db.prepare('UPDATE follows SET pending = 0 WHERE follower = ? AND followee = ? AND pending = 1').bind(id, me.id).run();
+      if (r.meta.changes) await hub(env).notify(id, 'follow:accepted', { from: publicUser(me) });
+    } else await db.prepare('DELETE FROM follows WHERE follower = ? AND followee = ? AND pending = 1').bind(id, me.id).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/privacy' && req.method === 'POST') {
+    const priv = body.private ? 1 : 0;
+    await db.prepare('UPDATE users SET private = ? WHERE id = ?').bind(priv, me.id).run();
+    if (!priv) await db.prepare('UPDATE follows SET pending = 0 WHERE followee = ?').bind(me.id).run();
+    sessionCache.delete(me.token);
+    return json({ private: !!priv });
   }
   m = path.match(/^\/api\/follows\/(\d+)$/);
   if (m) {
     const type = url.searchParams.get('type') === 'following' ? 'following' : 'followers';
     const [mine, other] = type === 'followers' ? ['follower', 'followee'] : ['followee', 'follower'];
     const { results } = await db.prepare(`SELECT u.id, u.username, u.name, u.avatar,
-        EXISTS (SELECT 1 FROM follows x WHERE x.follower = ?2 AND x.followee = u.id) AS iFollow
+        EXISTS (SELECT 1 FROM follows x WHERE x.follower = ?2 AND x.followee = u.id AND x.pending = 0) AS iFollow
       FROM follows f JOIN users u ON u.id = f.${mine}
-      WHERE f.${other} = ?1 AND ${NOT_BLOCKED('u.id')} ORDER BY f.created DESC LIMIT 100`).bind(Number(m[1]), me.id).all();
+      WHERE f.${other} = ?1 AND f.pending = 0 AND ${NOT_BLOCKED('u.id')} ORDER BY f.created DESC LIMIT 100`).bind(Number(m[1]), me.id).all();
     return json({ users: results.map(u => ({ ...u, iFollow: !!u.iFollow })) });
   }
 
@@ -455,6 +482,108 @@ async function api(req, env, url) {
     return json({ users: results });
   }
 
+  /* ----- meilleurs amis (story réservée) ----- */
+  if (path === '/api/close-friends' && req.method === 'GET') {
+    const { results } = await db.prepare('SELECT u.id, u.username, u.name, u.avatar FROM close_friends c JOIN users u ON u.id = c.friend WHERE c.owner = ? ORDER BY u.name').bind(me.id).all();
+    return json({ users: results });
+  }
+  if (path === '/api/close-friends' && req.method === 'POST') {
+    const id = Number(body.id);
+    if (!id || id === me.id) return err('Utilisateur introuvable.', 404);
+    if (body.on === false) await db.prepare('DELETE FROM close_friends WHERE owner = ? AND friend = ?').bind(me.id, id).run();
+    else {
+      if (!(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first()) || await isBlocked(env, me.id, id)) return err('Utilisateur introuvable.', 404);
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM close_friends WHERE owner = ?').bind(me.id).first();
+      if (n.n >= 200) return err('Liste pleine.', 400);
+      await db.prepare('INSERT OR IGNORE INTO close_friends(owner, friend) VALUES (?,?)').bind(me.id, id).run();
+    }
+    return json({ ok: true });
+  }
+
+  /* ----- réglages par discussion (fond, épinglage) ----- */
+  if (path === '/api/chat-prefs' && req.method === 'GET') {
+    const { results } = await db.prepare('SELECT peer_id, theme, pinned FROM chat_prefs WHERE user_id = ?').bind(me.id).all();
+    return json({ prefs: Object.fromEntries(results.map(r => [r.peer_id, { theme: r.theme || '', pinned: !!r.pinned }])) });
+  }
+  if (path === '/api/chat-prefs' && req.method === 'POST') {
+    const peer = Number(body.peer);
+    if (!peer) return err('Discussion introuvable.', 404);
+    const cur = await db.prepare('SELECT theme, pinned FROM chat_prefs WHERE user_id = ? AND peer_id = ?').bind(me.id, peer).first() || { theme: '', pinned: 0 };
+    const theme = typeof body.theme === 'string' ? (/^[a-z0-9]{0,12}$/.test(body.theme) ? body.theme : '') : (cur.theme || '');
+    const pinned = typeof body.pinned === 'boolean' ? (body.pinned ? 1 : 0) : cur.pinned;
+    if (pinned && !cur.pinned) {
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM chat_prefs WHERE user_id = ? AND pinned = 1').bind(me.id).first();
+      if (n.n >= 3) return err('Tu peux épingler 3 discussions au maximum.', 400);
+    }
+    await db.prepare('INSERT INTO chat_prefs(user_id, peer_id, theme, pinned) VALUES (?,?,?,?) ON CONFLICT(user_id, peer_id) DO UPDATE SET theme = excluded.theme, pinned = excluded.pinned').bind(me.id, peer, theme, pinned).run();
+    return json({ theme, pinned: !!pinned });
+  }
+
+  /* ----- statut du moment (texte + chanson, 24 h) ----- */
+  if (path === '/api/status' && req.method === 'POST') {
+    const text = String(body.text || '').trim().slice(0, 60);
+    let music = null;
+    const m0 = body.music;
+    if (m0 && typeof m0 === 'object' && typeof m0.url === 'string' && /^https:\/\//.test(m0.url) && m0.url.length < 400) {
+      music = { title: String(m0.title || '').slice(0, 80), artist: String(m0.artist || '').slice(0, 80), url: m0.url, art: typeof m0.art === 'string' && /^https:\/\//.test(m0.art) && m0.art.length < 400 ? m0.art : '' };
+    }
+    if (!text && !music) { await db.prepare('UPDATE users SET status_text = NULL, status_music = NULL, status_at = 0 WHERE id = ?').bind(me.id).run(); sessionCache.delete(me.token); return json({ status: null }); }
+    await db.prepare('UPDATE users SET status_text = ?, status_music = ?, status_at = ? WHERE id = ?').bind(text, music ? JSON.stringify(music) : null, now(), me.id).run();
+    sessionCache.delete(me.token);
+    return json({ status: { text, music, at: now() } });
+  }
+
+  /* ----- mot de passe, suppression du compte ----- */
+  if (path === '/api/password/change' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const u = await db.prepare('SELECT pass FROM users WHERE id = ?').bind(me.id).first();
+    if (!(await hub(env).verify(String(body.current || ''), u.pass))) return err('Mot de passe actuel incorrect.', 400, { field: 'current' });
+    const pw = String(body.password || '');
+    if (pw.length < 8) return err('Nouveau mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    await db.batch([
+      db.prepare('UPDATE users SET pass = ? WHERE id = ?').bind(await hub(env).hash(pw), me.id),
+      db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').bind(me.id, me.token)
+    ]);
+    sessionCache.clear();
+    return json({ ok: true });
+  }
+  if (path === '/api/account/delete' && req.method === 'POST') {
+    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    const u = await db.prepare('SELECT pass FROM users WHERE id = ?').bind(me.id).first();
+    if (!(await hub(env).verify(String(body.password || ''), u.pass))) return err('Mot de passe incorrect.', 400, { field: 'password' });
+    const id = me.id;
+    await hub(env).dropOwner(id);
+    await db.batch([
+      db.prepare("DELETE FROM comments WHERE (kind = 'post' AND target IN (SELECT id FROM posts WHERE user_id = ?1)) OR (kind = 'reel' AND target IN (SELECT id FROM reels WHERE user_id = ?1)) OR user_id = ?1").bind(id),
+      db.prepare('DELETE FROM reel_likes WHERE user_id = ?1 OR reel_id IN (SELECT id FROM reels WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM story_likes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
+      db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
+      db.prepare('DELETE FROM follows WHERE follower = ?1 OR followee = ?1').bind(id),
+      db.prepare('DELETE FROM blocks WHERE blocker = ?1 OR blocked = ?1').bind(id),
+      db.prepare('DELETE FROM close_friends WHERE owner = ?1 OR friend = ?1').bind(id),
+      db.prepare('DELETE FROM chat_prefs WHERE user_id = ?1 OR peer_id = ?1').bind(id),
+      db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(id), db.prepare('DELETE FROM codes WHERE user_id = ?').bind(id),
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id), db.prepare('DELETE FROM users WHERE id = ?').bind(id),
+    ]);
+    sessionCache.clear();
+    return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+  }
+
+  /* ----- notifications push ----- */
+  if (path === '/api/push/key') return json({ key: (await vapid(db)).pub });
+  if (path === '/api/push/subscribe' && req.method === 'POST') {
+    const sub = body.subscription || {};
+    const ep = String(sub.endpoint || ''), k = sub.keys || {};
+    if (!/^https:\/\//.test(ep) || ep.length > 600 || typeof k.p256dh !== 'string' || typeof k.auth !== 'string') return err('Abonnement invalide.');
+    await db.prepare('INSERT INTO push_subs(user_id, endpoint, p256dh, auth, created) VALUES (?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth').bind(me.id, ep, k.p256dh, k.auth, now()).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/push/unsubscribe' && req.method === 'POST') {
+    await db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').bind(String(body.endpoint || ''), me.id).run();
+    return json({ ok: true });
+  }
+
   /* ----- publications ----- */
   if (path === '/api/posts' && req.method === 'POST') {
     const caption = String(body.caption || '').trim().slice(0, 300);
@@ -473,8 +602,21 @@ async function api(req, env, url) {
   if (m && req.method === 'GET') {
     const uid = Number(m[1]);
     if (uid !== me.id && await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(uid, me.id).first()) return json({ posts: [] });
-    const { results } = await db.prepare('SELECT id, media, caption, meta, created FROM posts WHERE user_id = ? ORDER BY id DESC LIMIT 60').bind(uid).all();
+    const vis = await db.prepare(`SELECT 1 AS ok FROM users t WHERE t.id = ?1 AND ${CAN_SEE('t.id')}`).bind(uid, me.id).first();
+    if (!vis) return json({ posts: [] });
+    const { results } = await db.prepare('SELECT id, media, caption, meta, created, pinned FROM posts WHERE user_id = ? ORDER BY pinned DESC, id DESC LIMIT 60').bind(uid).all();
     return json({ posts: results.map(r => ({ ...r, meta: parseMeta(r) })) });
+  }
+  if (path === '/api/posts/pin' && req.method === 'POST') {
+    const id = Number(body.id), pin = body.pin !== false;
+    const post = await db.prepare('SELECT id FROM posts WHERE id = ? AND user_id = ?').bind(id, me.id).first();
+    if (!post) return err('Publication introuvable.', 404);
+    if (pin) {
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM posts WHERE user_id = ? AND pinned = 1').bind(me.id).first();
+      if (n.n >= 3) return err('Tu peux épingler 3 publications au maximum.', 400);
+    }
+    await db.prepare('UPDATE posts SET pinned = ? WHERE id = ?').bind(pin ? 1 : 0, id).run();
+    return json({ pinned: pin });
   }
   if (path === '/api/posts/delete' && req.method === 'POST') {
     const post = await db.prepare('SELECT id, media, meta FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
@@ -496,21 +638,22 @@ async function api(req, env, url) {
       if (!info || info.owner !== me.id || !/^(image|video)\//.test(info.mime)) return err('Ajoute une photo ou une vidéo.');
       kind = info.mime.startsWith('video/') ? 'video' : 'image';
     } else if (cm.parsed.bg === undefined) return err('Ajoute une photo, une vidéo ou choisis un fond.');
-    const story = await db.prepare('INSERT INTO stories(user_id, media, kind, caption, meta, created) VALUES (?,?,?,?,?,?) RETURNING id').bind(me.id, media, kind, caption, cm.meta, now()).first();
+    const audience = body.audience === 'close' ? 'close' : 'all';
+    const story = await db.prepare('INSERT INTO stories(user_id, media, kind, caption, meta, created, audience) VALUES (?,?,?,?,?,?,?) RETURNING id').bind(me.id, media, kind, caption, cm.meta, now(), audience).first();
     for (const uid of cm.mentions) if (uid !== me.id) await hub(env).notify(uid, 'mention', { from: publicUser(me), where: 'story' });
     return json({ id: story.id });
   }
   if (path === '/api/stories' && req.method === 'GET') {
     const old = await db.prepare('SELECT id, user_id, media, meta FROM stories WHERE created < ? LIMIT 20').bind(now() - STORY_HOURS * 3600e3).all();
     for (const o of old.results) { await db.prepare('DELETE FROM stories WHERE id = ?').bind(o.id).run(); await dropMedia(env, o, o.user_id); }
-    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.meta, s.created, (SELECT COUNT(*) FROM story_likes WHERE story_id = s.id) AS likes, EXISTS(SELECT 1 FROM story_likes WHERE story_id = s.id AND user_id = ?2) AS liked, u.id AS uid, u.username, u.name, u.avatar
+    const { results } = await db.prepare(`SELECT s.id, s.media, s.kind, s.caption, s.meta, s.created, s.audience, (SELECT COUNT(*) FROM story_likes WHERE story_id = s.id) AS likes, EXISTS(SELECT 1 FROM story_likes WHERE story_id = s.id AND user_id = ?2) AS liked, u.id AS uid, u.username, u.name, u.avatar
       FROM stories s JOIN users u ON u.id = s.user_id
-      WHERE s.created >= ?1 AND (s.user_id = ?2 OR s.user_id IN (SELECT followee FROM follows WHERE follower = ?2)) AND ${NOT_BLOCKED('s.user_id')}
+      WHERE s.created >= ?1 AND (s.user_id = ?2 OR s.user_id IN (SELECT followee FROM follows WHERE follower = ?2 AND pending = 0)) AND (s.audience = 'all' OR s.user_id = ?2 OR EXISTS(SELECT 1 FROM close_friends cf WHERE cf.owner = s.user_id AND cf.friend = ?2)) AND ${NOT_BLOCKED('s.user_id')}
       ORDER BY s.id ASC LIMIT 300`).bind(now() - STORY_HOURS * 3600e3, me.id).all();
     const groups = new Map();
     for (const r of results) {
       if (!groups.has(r.uid)) groups.set(r.uid, { user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar }, stories: [] });
-      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created, likes: r.likes, liked: !!r.liked });
+      groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created, audience: r.audience, likes: r.likes, liked: !!r.liked });
     }
     const list = [...groups.values()].sort((a, b) => (a.user.id === me.id ? -1 : b.user.id === me.id ? 1 : b.stories[b.stories.length - 1].id - a.stories[a.stories.length - 1].id));
     return json({ groups: list });
@@ -527,7 +670,7 @@ async function api(req, env, url) {
   /* ----- j'aime sur les stories ----- */
   if (path === '/api/stories/like' && req.method === 'POST') {
     const id = Number(body.id);
-    const st = await db.prepare(`SELECT s.user_id FROM stories s WHERE s.id = ?1 AND s.created >= ?3 AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id, now() - STORY_HOURS * 3600e3).first();
+    const st = await db.prepare(`SELECT s.user_id FROM stories s WHERE s.id = ?1 AND s.created >= ?3 AND (s.user_id = ?2 OR EXISTS(SELECT 1 FROM follows f WHERE f.follower = ?2 AND f.followee = s.user_id AND f.pending = 0)) AND (s.audience = 'all' OR s.user_id = ?2 OR EXISTS(SELECT 1 FROM close_friends cf WHERE cf.owner = s.user_id AND cf.friend = ?2)) AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id, now() - STORY_HOURS * 3600e3).first();
     if (!st) return err('Story introuvable.', 404);
     const like = body.like !== false;
     const [w, cnt] = await db.batch([
@@ -542,7 +685,7 @@ async function api(req, env, url) {
   const commentTarget = async (kind, id) => {
     const table = kind === 'reel' ? 'reels' : kind === 'post' ? 'posts' : null;
     if (!table || !id) return null;
-    return db.prepare(`SELECT t.user_id FROM ${table} t WHERE t.id = ?1 AND ${NOT_BLOCKED('t.user_id')}`).bind(id, me.id).first();
+    return db.prepare(`SELECT t.user_id FROM ${table} t WHERE t.id = ?1 AND ${NOT_BLOCKED('t.user_id')} AND ${CAN_SEE('t.user_id')}`).bind(id, me.id).first();
   };
   if (path === '/api/comments' && req.method === 'GET') {
     const kind = url.searchParams.get('kind'), id = Number(url.searchParams.get('id'));
@@ -587,13 +730,13 @@ async function api(req, env, url) {
       (SELECT COUNT(*) FROM reel_likes WHERE reel_id = r.id) AS likes, (SELECT COUNT(*) FROM comments WHERE kind = 'reel' AND target = r.id) AS comments,
       EXISTS(SELECT 1 FROM reel_likes WHERE reel_id = r.id AND user_id = ?2) AS liked
       FROM reels r JOIN users u ON u.id = r.user_id
-      WHERE r.id < ?1 AND ${NOT_BLOCKED('r.user_id')} ORDER BY r.id DESC LIMIT 12`).bind(before, me.id).all();
+      WHERE r.id < ?1 AND ${NOT_BLOCKED('r.user_id')} AND ${CAN_SEE('r.user_id')} ORDER BY r.id DESC LIMIT 12`).bind(before, me.id).all();
     return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, comments: r.comments, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
   }
   if (path === '/api/reels/like' && req.method === 'POST') {
     // 2 allers-retours seulement : (1) le reel existe et personne n'a bloqué personne, (2) on enregistre et on compte d'un coup
     const id = Number(body.id);
-    const r = await db.prepare(`SELECT r.user_id FROM reels r WHERE r.id = ?1 AND ${NOT_BLOCKED('r.user_id')} AND NOT EXISTS(SELECT 1 FROM blocks WHERE blocker = ?2 AND blocked = r.user_id)`).bind(id, me.id).first();
+    const r = await db.prepare(`SELECT r.user_id FROM reels r WHERE r.id = ?1 AND ${NOT_BLOCKED('r.user_id')} AND ${CAN_SEE('r.user_id')} AND NOT EXISTS(SELECT 1 FROM blocks WHERE blocker = ?2 AND blocked = r.user_id)`).bind(id, me.id).first();
     if (!r) return err('Reel introuvable.', 404);
     let like = typeof body.like === 'boolean' ? body.like : null;
     if (like === null) like = !(await db.prepare('SELECT 1 FROM reel_likes WHERE reel_id = ? AND user_id = ?').bind(id, me.id).first());
@@ -695,6 +838,19 @@ export default {
 };
 
 /* ---------- temps réel, fichiers, mots de passe ---------- */
+function pushText(t, d) {
+  const n = d?.from?.name || 'Quelqu’un';
+  switch (t) {
+    case 'follow': return { title: n, body: 's’est abonné à toi', tag: 'f' + d.from.id };
+    case 'follow:request': return { title: n, body: 'veut s’abonner à ton compte', tag: 'fr' + d.from.id };
+    case 'follow:accepted': return { title: n, body: 'a accepté ta demande', tag: 'fa' + d.from.id };
+    case 'comment': return { title: n, body: 'a commenté : ' + (d.text || ''), tag: 'c' };
+    case 'story:like': return { title: n, body: 'a aimé ta story', tag: 'sl' };
+    case 'reel:like': return { title: n, body: 'a aimé ton reel', tag: 'rl' };
+    case 'mention': return { title: n, body: 't’a cité dans ' + (d.where === 'story' ? 'une story' : 'une publication'), tag: 'm' };
+  }
+  return null;
+}
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -802,7 +958,7 @@ export class Hub extends DurableObject {
     const { 0: client, 1: server } = new WebSocketPair();
     const wasOnline = this.ctx.getWebSockets('u:' + user.id).length > 0;
     this.ctx.acceptWebSocket(server, ['u:' + user.id]);
-    server.serializeAttachment({ user });
+    server.serializeAttachment({ user, vis: true });
     if (!wasOnline) this.broadcast('presence', { id: user.id, online: true }, server);
     server.send(JSON.stringify({ t: 'presence:list', d: this.onlineIds() }));
     return new Response(null, { status: 101, webSocket: client });
@@ -823,16 +979,32 @@ export class Hub extends DurableObject {
     for (const ws of this.ctx.getWebSockets()) if (ws !== except) { try { ws.send(msg); } catch {} }
   }
   // appelé par le Worker (ex. « Lu », réaction)
-  async notify(uid, t, d) { this.sendTo(uid, t, d); }
+  async notify(uid, t, d) {
+    this.sendTo(uid, t, d);
+    const p = pushText(t, d);
+    if (p) await this.maybePush(uid, p);
+  }
+  // vrai si la personne a l'appli ouverte et visible (sinon on envoie une notification push)
+  reachable(uid) { return this.ctx.getWebSockets('u:' + uid).some(ws => ws.deserializeAttachment()?.vis !== false); }
+  async maybePush(uid, data, urgent) {
+    if (this.reachable(uid)) return;
+    try { await pushTo(this.env, uid, { icon: '/icon-192.png', url: '/', ...data }, urgent); } catch {}
+  }
+  async dropOwner(owner) {
+    for (const r of [...this.sql.exec('SELECT id FROM media WHERE owner = ?', owner)]) this.sql.exec('DELETE FROM media_part WHERE id = ?', r.id);
+    for (const r of [...this.sql.exec('SELECT id FROM upload WHERE owner = ?', owner)]) this.sql.exec('DELETE FROM media_part WHERE id = ?', r.id);
+    this.sql.exec('DELETE FROM media WHERE owner = ?', owner);
+    this.sql.exec('DELETE FROM upload WHERE owner = ?', owner);
+  }
 
   async user(id) { return this.env.DB.prepare('SELECT id, username, name, avatar FROM users WHERE id = ?').bind(id).first(); }
   async blocked(a, b) {
     return !!(await this.env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
   }
 
-  async saveMessage(sender, recipient, kind, body) {
-    const msg = await this.env.DB.prepare('INSERT INTO messages(sender, recipient, kind, body, created) VALUES (?,?,?,?,?) RETURNING *')
-      .bind(sender, recipient, kind, body, now()).first();
+  async saveMessage(sender, recipient, kind, body, ref) {
+    const msg = await this.env.DB.prepare('INSERT INTO messages(sender, recipient, kind, body, created, ref) VALUES (?,?,?,?,?,?) RETURNING *')
+      .bind(sender, recipient, kind, body, now(), ref ? JSON.stringify(ref) : null).first();
     const payload = { ...msg, from: await this.user(sender), to: await this.user(recipient) };
     this.sendTo(sender, 'msg:new', payload);
     if (recipient !== sender) this.sendTo(recipient, 'msg:new', payload);
@@ -893,9 +1065,22 @@ export class Hub extends DurableObject {
         if (await this.blocked(me.id, to)) return ack({ error: 'Impossible d’envoyer ce message à cette personne.' });
         let body = kind === 'text' ? String(d.body || '').trim().slice(0, 2000) : await this.cleanMedia(me, kind, d.body);
         if (!body) return ack({ error: 'Message non envoyé.' });
-        const msg = await this.saveMessage(me.id, to, kind, body);
-        return ack({ ok: true, id: msg.id });
+        let ref = null;
+        if (d.ref && typeof d.ref === 'object') {
+          if (d.ref.k === 'msg') {
+            const o = await this.env.DB.prepare('SELECT id, sender, kind, body, deleted FROM messages WHERE id = ?1 AND ((sender = ?2 AND recipient = ?3) OR (sender = ?3 AND recipient = ?2))').bind(Number(d.ref.id), me.id, to).first();
+            if (o && !o.deleted) ref = { k: 'msg', id: o.id, from: o.sender, text: o.kind === 'text' ? o.body.slice(0, 90) : o.kind === 'image' ? '📷 Photo' : o.kind === 'voice' ? '🎤 Message vocal' : 'Appel' };
+          } else if (d.ref.k === 'story') {
+            const st = await this.env.DB.prepare('SELECT id, media, kind FROM stories WHERE id = ? AND user_id = ? AND created >= ?').bind(Number(d.ref.id), to, now() - STORY_HOURS * 3600e3).first();
+            if (st) ref = { k: 'story', id: st.id, media: st.kind === 'image' ? st.media : '', to };
+          }
+        }
+        const msg = await this.saveMessage(me.id, to, kind, body, ref);
+        ack({ ok: true, id: msg.id });
+        await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : '🎤 Message vocal', tag: 'msg-' + me.id });
+        return;
       }
+      case 'vis': ws.serializeAttachment({ ...ws.deserializeAttachment(), vis: !!d.v }); return;
       case 'msg:read': {
         const from = Number(d.from);
         const r = await this.env.DB.prepare('UPDATE messages SET read = 1 WHERE sender = ? AND recipient = ? AND read = 0').bind(from, me.id).run();
@@ -918,6 +1103,7 @@ export class Hub extends DurableObject {
         const alarm = await this.ctx.storage.getAlarm();
         if (!alarm || alarm > now() + RING_MS) await this.ctx.storage.setAlarm(now() + RING_MS);
         this.sendTo(to, 'call:incoming', { callId, kind, from: await this.user(me.id) });
+        await this.maybePush(to, { title: me.name, body: kind === 'video' ? 'Appel vidéo entrant' : 'Appel audio entrant', tag: 'call', requireInteraction: true }, true);
         return ack({ callId, online: this.isOnline(to) });
       }
       case 'call:accept': {

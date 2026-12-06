@@ -36,10 +36,14 @@ function open({ kind, onDone }) {
   const toolsRow = h('div', { class: 'st-tools' });
   const sheet = h('div', { class: 'st-sheet', hidden: true });
   const qChip = h('button', { class: 'q-chip', title: 'Qualité des envois', onclick: () => { try { localStorage.setItem('clik-quality', C.quality() === 'max' ? 'normal' : 'max'); } catch {} paintQ(); toast(C.quality() === 'max' ? 'Qualité maximale : rien n’est compressé' : 'Qualité normale : envois plus légers'); } });
+  let audience = 'all';
+  const audChip = kind === 'story' ? h('button', { class: 'q-chip', onclick: () => { audience = audience === 'all' ? 'close' : 'all'; paintA(); toast(audience === 'close' ? 'Seuls tes amis proches verront cette story.' : 'Tous tes abonnés verront cette story.'); } }) : null;
+  const paintA = () => { if (audChip) { audChip.textContent = audience === 'close' ? '★ Amis proches' : 'Tous'; audChip.classList.toggle('green', audience === 'close'); } };
+  paintA();
   const paintQ = () => { const hq = C.quality() === 'max'; qChip.textContent = hq ? 'HD · MAX' : 'NORMAL'; qChip.setAttribute('aria-pressed', String(hq)); };
   const pubBtn = h('button', { class: 'btn-small primary', text: 'Publier', onclick: publish });
   root.append(
-    h('div', { class: 'st-top' }, h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: tryClose }, ic('close', 22)), h('h2', { text: kind === 'story' ? 'Nouvelle story' : 'Nouvelle publication' }), qChip, pubBtn),
+    h('div', { class: 'st-top' }, h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: tryClose }, ic('close', 22)), h('h2', { text: kind === 'story' ? 'Nouvelle story' : 'Nouvelle publication' }), audChip, qChip, pubBtn),
     stage,
     h('div', { class: 'st-bar' }, h('div', { class: 'st-caption' }, caption), selBar, toolsRow),
     sheet);
@@ -433,7 +437,7 @@ function open({ kind, onDone }) {
       }
       label.textContent = 'Publication…'; bar.style.width = '100%';
       const meta = { ar: +st.ar.toFixed(4), fit: st.fit, filter: st.filter === 'none' ? undefined : st.filter, bg: st.file ? undefined : st.bg, layers, music };
-      await api(kind === 'story' ? '/api/stories' : '/api/posts', { media, caption: caption.value, meta });
+      await api(kind === 'story' ? '/api/stories' : '/api/posts', { media, caption: caption.value, meta, audience });
       close(); onDone && onDone();
     } catch (ex) {
       ov.remove(); pubBtn.disabled = false;
