@@ -7,7 +7,11 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
-const ACCENTS = [['#2438ff', '#4a5bff', 'Bleu'], ['#7c4dff', '#9b7bff', 'Violet'], ['#ff2d87', '#ff5aa3', 'Rose'], ['#ff7a1a', '#ff9a4d', 'Orange'], ['#12b76a', '#34d08a', 'Vert'], ['#0aa5c0', '#2cc4de', 'Turquoise']];
+const LANG = store.get('clik-lang') || ((navigator.language || 'fr').slice(0, 2) === 'en' ? 'en' : 'fr');
+const LOC = LANG === 'en' ? 'en-GB' : 'fr-FR';
+document.documentElement.lang = LANG;
+const EN = LANG === 'en';
+const ACCENTS = [['#2438ff', '#4a5bff', EN ? 'Blue' : 'Bleu'], ['#7c4dff', '#9b7bff', EN ? 'Purple' : 'Violet'], ['#ff2d87', '#ff5aa3', EN ? 'Pink' : 'Rose'], ['#ff7a1a', '#ff9a4d', 'Orange'], ['#12b76a', '#34d08a', EN ? 'Green' : 'Vert'], ['#0aa5c0', '#2cc4de', EN ? 'Teal' : 'Turquoise']];
 function applyAccent() {
   const id = Number(store.get('clik-accent')) || 0, a = ACCENTS[id] || ACCENTS[0];
   const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme:dark)').matches);
@@ -15,7 +19,8 @@ function applyAccent() {
 }
 applyAccent();
 matchMedia('(prefers-color-scheme:dark)').addEventListener?.('change', applyAccent);
-const CHAT_THEMES = [['', 'Aucun'], ['sunset', 'Coucher de soleil'], ['ocean', 'Océan'], ['mint', 'Menthe'], ['grape', 'Raisin'], ['night', 'Nuit'], ['candy', 'Bonbon'], ['paper', 'Papier']];
+const CHAT_THEMES = EN ? [['', 'None'], ['sunset', 'Sunset'], ['ocean', 'Ocean'], ['mint', 'Mint'], ['grape', 'Grape'], ['night', 'Night'], ['candy', 'Candy'], ['paper', 'Paper']]
+  : [['', 'Aucun'], ['sunset', 'Coucher de soleil'], ['ocean', 'Océan'], ['mint', 'Menthe'], ['grape', 'Raisin'], ['night', 'Nuit'], ['candy', 'Bonbon'], ['paper', 'Papier']];
 const prefs = new Map();   // id de la personne -> { theme, pinned }
 const pinnedChat = id => !!prefs.get(id)?.pinned;
 
@@ -52,6 +57,22 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
   comment: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>',
   send: '<path d="M4 12 20 4l-5 16-3-7z"/>',
+  bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4zM10 21a2 2 0 0 0 4 0"/>',
+  sparkle: '<path d="M12 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 3 3"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  moon: '<path d="M20 14A8 8 0 1 1 10 4a6.5 6.5 0 0 0 10 10z"/>',
+  archive: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v10h14V9M10 13h4"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/>',
+  logout: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
+  eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+  userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 14 0M19 8v6M16 11h6"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+  shield: '<path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6z"/><path d="m9 12 2 2 4-4"/>',
   reply: '<path d="M9 7 4 12l5 5M4 12h10a6 6 0 0 1 6 6"/>',
   pin: '<path d="M9 4h6l-1 6 3 3v2H7v-2l3-3zM12 15v6"/>',
   star: '<path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>',
@@ -82,21 +103,21 @@ function avatar(user, size = 46, withStatus = true) {
   if (withStatus) el.append(h('span', { class: 'on' }));
   return el;
 }
-const fmtTime = ts => new Date(ts).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const fmtTime = ts => new Date(ts).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
 function fmtShort(ts) {
   const d = new Date(ts), t = new Date();
   if (d.toDateString() === t.toDateString()) return fmtTime(ts);
   const y = new Date(t); y.setDate(t.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return 'Hier';
-  if (t - d < 6 * 864e5) return d.toLocaleDateString('fr-FR', { weekday: 'short' });
-  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+  if (t - d < 6 * 864e5) return d.toLocaleDateString(LOC, { weekday: 'short' });
+  return d.toLocaleDateString(LOC, { day: 'numeric', month: 'short' });
 }
 function fmtDay(ts) {
   const d = new Date(ts), t = new Date();
   if (d.toDateString() === t.toDateString()) return 'Aujourd’hui';
   const y = new Date(t); y.setDate(t.getDate() - 1);
   if (d.toDateString() === y.toDateString()) return 'Hier';
-  return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return d.toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long' });
 }
 const fmtDur = s => s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')}` : `${Math.floor(s / 3600)} h ${String(Math.floor(s % 3600 / 60)).padStart(2, '0')}`;
 const fmtClock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -214,14 +235,14 @@ async function boot() {
   try {
     const first = await window.__me;
     if (!first) throw 0;
-    await enter({ ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status }, await window.__cv);
+    await enter({ ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status, activity: first.activity }, await window.__cv);
   } catch { $('auth').hidden = false; setMode('login'); }
   const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
 }
 async function enter(user, pre, fresh) {
   me = user;
   $('auth').hidden = true; app().hidden = false;
-  if (user.private === undefined) api('/api/me').then(d => Object.assign(me, { private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status })).catch(() => {});
+  if (user.private === undefined) api('/api/me').then(d => { Object.assign(me, { private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status }); setActBadge(d.activity || 0); }).catch(() => {});
   refreshMeIcon();
   connect();
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
@@ -229,7 +250,9 @@ async function enter(user, pre, fresh) {
   try { await loadConvos(pre); } catch {}
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
+  setActBadge(user.activity || 0);
   if (fresh) setTimeout(() => emailModal(true), 700);
+  if (!store.get('clik-onboarded')) setTimeout(() => { if (!document.querySelector('.pg')) permissionsPage(true); }, fresh ? 1500 : 900);
 }
 function refreshMeIcon() { $('tab-me-ico').replaceChildren(avatar(me, 26, false)); }
 const isDesktop = () => matchMedia('(min-width:821px)').matches;
@@ -331,16 +354,18 @@ function connect() {
     }
   });
   socket.on('follow', ({ from }) => {
+    bumpAct();
     toast(`@${from.username} s’est abonné à toi`);
     if (tab === 'me') openProfile(me.username);
   });
   socket.on('typing', ({ from }) => showTyping(from));
-  socket.on('reel:like', ({ from }) => { toast(`❤️ @${from.username} a aimé ton reel`); notify(from, 'a aimé ton reel'); });
-  socket.on('comment', ({ from, kind, text }) => { toast(`💬 @${from.username} a commenté ${kind === 'reel' ? 'ton reel' : 'ta publication'}`); notify(from, 'a commenté : ' + text); });
-  socket.on('follow:request', ({ from }) => { toast(`@${from.username} veut s’abonner à ton compte`); notify(from, 'veut s’abonner à ton compte'); if (tab === 'settings') renderSettings(); });
-  socket.on('follow:accepted', ({ from }) => { toast(`@${from.username} a accepté ta demande`); profCache.delete(from.username); });
-  socket.on('story:like', ({ from }) => { toast(`❤️ @${from.username} a aimé ta story`); notify(from, 'a aimé ta story'); });
-  socket.on('mention', ({ from, where }) => toast(`@${from.username} t’a cité dans ${where === 'story' ? 'une story' : 'une publication'}`));
+  socket.on('post:like', ({ from }) => { bumpAct(); toast(`❤️ @${from.username} a aimé ta publication`); notify(from, 'a aimé ta publication'); });
+  socket.on('reel:like', ({ from }) => { bumpAct(); toast(`❤️ @${from.username} a aimé ton reel`); notify(from, 'a aimé ton reel'); });
+  socket.on('comment', ({ from, kind, text }) => { bumpAct(); toast(`💬 @${from.username} a commenté ${kind === 'reel' ? 'ton reel' : 'ta publication'}`); notify(from, 'a commenté : ' + text); });
+  socket.on('follow:request', ({ from }) => { bumpAct(); toast(`@${from.username} veut s’abonner à ton compte`); notify(from, 'veut s’abonner à ton compte'); if (tab === 'settings') renderSettings(); });
+  socket.on('follow:accepted', ({ from }) => { bumpAct(); toast(`@${from.username} a accepté ta demande`); profCache.delete(from.username); });
+  socket.on('story:like', ({ from }) => { bumpAct(); toast(`❤️ @${from.username} a aimé ta story`); notify(from, 'a aimé ta story'); });
+  socket.on('mention', ({ from, where }) => (bumpAct(), toast(`@${from.username} t’a cité dans ${where === 'story' ? 'une story' : 'une publication'}`)));
   socket.on('call:incoming', onIncoming);
   socket.on('call:accepted', onAccepted);
   socket.on('call:taken', ({ callId }) => { if (call && call.id === callId && call.state === 'ringing-in') closeCall(); });
@@ -978,14 +1003,14 @@ function profileBack() {
 function renderProfile(p, posts) {
   const pane = $('pane-profile');
   const rel = [];
-  if (!p.isMe && p.isFollowing && p.followsYou) rel.push(h('span', { class: 'pill blue', text: 'Amis' }));
+  if (!p.isMe && p.isFollowing && p.followsYou) rel.push(h('span', { class: 'pill blue', text: EN ? 'Friends' : 'Amis' }));
   else if (!p.isMe && p.followsYou) rel.push(h('span', { class: 'pill', text: 'Te suit' }));
   if (p.private) rel.push(h('span', { class: 'pill', text: '🔒 Privé' }));
   const hero = h('div', { class: 'p-hero' }, avatar(p, 96, !p.isMe),
     h('div', { style: 'min-width:0' }, h('h1', { class: 'p-name', text: p.name }), h('div', { class: 'p-user' }, h('span', { class: 'mono', text: '@' + p.username }), ...rel)));
   const counts = h('div', { class: 'counts' },
-    h('div', {}, h('b', { text: p.posts }), h('span', { text: p.posts > 1 ? 'Publications' : 'Publication' })),
-    h('button', { onclick: () => showFollows(p, 'followers') }, h('b', { text: p.followers }), h('span', { text: p.followers > 1 ? 'Abonnés' : 'Abonné' })),
+    h('div', {}, h('b', { text: p.posts }), h('span', { text: EN ? (p.posts === 1 ? 'Post' : 'Posts') : (p.posts > 1 ? 'Publications' : 'Publication') })),
+    h('button', { onclick: () => showFollows(p, 'followers') }, h('b', { text: p.followers }), h('span', { text: EN ? (p.followers === 1 ? 'Follower' : 'Followers') : (p.followers > 1 ? 'Abonnés' : 'Abonné') })),
     h('button', { onclick: () => showFollows(p, 'following') }, h('b', { text: p.following }), h('span', { text: 'Abonnements' })));
   const actions = h('div', { class: 'p-actions' });
   if (p.isMe) {
@@ -1095,21 +1120,24 @@ async function showFollows(p, type) {
 }
 function field(label, input) { return h('label', { class: 'field' }, h('span', { text: label }), input); }
 function editProfile(p) {
-  let newAvatar; // undefined = inchangé, '' = retirer, id = nouvelle photo
-  const prev = avatar({ ...p, avatar: p.avatar }, 72, false);
-  const holder = h('div', {}, prev);
+  let newAvatar;   // undefined = inchangé, '' = retirer, id = nouvelle photo
+  const holder = h('div', { class: 'ep-av' }, avatar(p, 112, false));
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
-  const name = h('input', { value: p.name, maxlength: 40, id: 'ed-name' });
-  const bio = h('textarea', { maxlength: 150, id: 'ed-bio', placeholder: 'Quelques mots sur toi' }); bio.value = p.bio || '';
+  const name = h('input', { value: p.name, maxlength: 40, id: 'ed-name', placeholder: 'Ton nom', autocomplete: 'name' });
+  const bio = h('textarea', { maxlength: 150, id: 'ed-bio', placeholder: 'Quelques mots sur toi', rows: 3 }); bio.value = p.bio || '';
+  const count = h('small', { class: 'ep-count', text: `${bio.value.length}/150` });
+  bio.oninput = () => { count.textContent = `${bio.value.length}/150`; };
   const err = h('p', { class: 'form-error', hidden: true });
-  const save = h('button', { class: 'btn-small primary', text: 'Enregistrer' });
+  const save = h('button', { class: 'pg-act strong', text: 'Terminé' });
+  const pg = openPage('Modifier le profil', { left: h('button', { class: 'pg-act', text: 'Annuler', onclick: () => pg.close() }), right: save });
+  const paint = (node) => holder.replaceChildren(node);
   file.onchange = async () => {
     const f = file.files[0]; if (!f) return;
     try {
       const pr = await processImage(f, { square: 512, q: .92 });
       const { id } = await uploadMedia(pr.blob);
       newAvatar = id;
-      holder.replaceChildren(h('div', { class: 'av', style: '--s:72px' }, h('img', { src: URL.createObjectURL(pr.blob), alt: '' })));
+      paint(h('div', { class: 'av', style: '--s:112px' }, h('img', { src: URL.createObjectURL(pr.blob), alt: '' })));
     } catch (ex) { toast(ex.message === 'image' ? 'Photo illisible.' : ex.message); }
   };
   save.onclick = async () => {
@@ -1118,16 +1146,21 @@ function editProfile(p) {
       const body = { name: name.value, bio: bio.value };
       if (newAvatar !== undefined) body.avatar = newAvatar;
       const r = await api('/api/profile', body);
-      me = { ...me, ...r.user, bio: r.bio }; profCache.delete(me.username); refreshMeIcon(); closeModal(); openProfile(me.username);
+      me = { ...me, ...r.user, bio: r.bio }; profCache.delete(me.username); refreshMeIcon(); pg.close(); openProfile(me.username);
       if (tab === 'settings') renderSettings();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; }
   };
-  openModal(h('h3', { text: 'Modifier le profil' }),
-    h('div', { class: 'avatar-edit' }, holder, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' },
-      h('button', { class: 'btn-small', text: 'Changer la photo', onclick: () => file.click() }),
-      p.avatar || true ? h('button', { class: 'btn-small', text: 'Retirer', onclick: () => { newAvatar = ''; holder.replaceChildren(avatar({ ...p, avatar: null }, 72, false)); } }) : null), file),
-    field('Nom', name), field('Bio', bio), err,
-    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), save));
+  pg.body.append(
+    h('div', { class: 'ep-top' }, holder, h('button', { class: 'ep-change', text: 'Changer la photo', onclick: () => file.click() }),
+      h('button', { class: 'ep-remove', text: 'Retirer la photo', onclick: () => { newAvatar = ''; paint(avatar({ ...p, avatar: null }, 112, false)); } }), file),
+    h('div', { class: 's-group ep-group' },
+      h('label', { class: 'ep-row' }, h('span', { text: 'Nom' }), name),
+      h('div', { class: 'ep-row' }, h('span', { text: 'Pseudo' }), h('span', { class: 'ep-fixed', text: '@' + p.username }))),
+    h('div', { class: 's-label', text: 'Bio' }),
+    h('div', { class: 's-group ep-bio' }, bio, count),
+    h('div', { class: 's-label', text: 'Statut' }),
+    h('div', { class: 's-group' }, sRow({ icon: 'sparkle', color: TILE.purple, title: p.status ? 'Modifier mon statut' : 'Ajouter un statut', sub: p.status ? (p.status.text || p.status.music?.title) : 'Un mot ou une chanson, pendant 24 h', onclick: () => { pg.close(); statusModal(p, p.status); } })),
+    err);
 }
 /* ================= NOTIFICATIONS PUSH ================= */
 const u8 = b64 => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')), c => c.charCodeAt(0));
@@ -1159,6 +1192,128 @@ async function refreshPush() {
     const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription();
     if (sub) await api('/api/push/subscribe', { subscription: sub.toJSON() });
   } catch {}
+}
+
+/* ================= PAGES PLEIN ÉCRAN ================= */
+function openPage(title, { left, right, onClose } = {}) {
+  const body = h('div', { class: 'pg-body' });
+  const close = () => { page.classList.add('out'); setTimeout(() => page.remove(), 200); onClose && onClose(); };
+  const page = h('div', { class: 'pg', role: 'dialog', 'aria-label': title },
+    h('header', { class: 'pg-head' }, left || h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: close }, ic('back', 22)), h('h2', { text: title }), right || h('span', { class: 'pg-sp' })), body);
+  document.body.append(page);
+  return { body, close, page };
+}
+
+/* ================= ACTIVITÉ (le cœur) ================= */
+let actCount = 0;
+function setActBadge(n) {
+  actCount = Math.max(0, n | 0);
+  const b = document.querySelector('#act-btn .act-badge'); if (!b) return;
+  b.hidden = !actCount; b.textContent = actCount > 9 ? '9+' : actCount;
+}
+const bumpAct = () => setActBadge(actCount + 1);
+(function mountActBtn() {
+  const btn = h('button', { id: 'act-btn', class: 'icon-btn', 'aria-label': 'Activité', onclick: () => openActivity() }, ic('heart', 24), h('span', { class: 'act-badge', hidden: true }));
+  document.querySelector('#side .side-head').append(btn);
+})();
+function actText(it) {
+  switch (it.kind) {
+    case 'follow': return 'a commencé à te suivre';
+    case 'follow:request': return 'veut s’abonner à ton compte';
+    case 'follow:accepted': return 'a accepté ta demande';
+    case 'story:like': return 'a aimé ta story';
+    case 'post:like': return 'a aimé ta publication';
+    case 'reel:like': return 'a aimé ton reel';
+    case 'comment:reel': return 'a commenté ton reel : ' + (it.text || '');
+    case 'comment:post': return 'a commenté ta publication : ' + (it.text || '');
+    case 'mention:story': return 't’a cité dans une story';
+    case 'mention:post': return 't’a cité dans une publication';
+  }
+  return '';
+}
+async function openActivity() {
+  const pg = openPage('Activité');
+  pg.body.append(h('p', { class: 'hint-box', text: 'Chargement…' }));
+  api('/api/activity/seen', {}).then(() => setActBadge(0)).catch(() => {});
+  try {
+    const { items } = await api('/api/activity');
+    pg.body.replaceChildren(...(items.length ? items.map(it => {
+      const row = h('div', { class: 'act-row' + (it.fresh ? ' fresh' : ''), role: 'button', tabindex: '0', onclick: e => { if (e.target.closest('button')) return; pg.close(); if (tab === 'discover') discoverUser = it.user.username; openProfile(it.user.username, null, it.user); } },
+        avatar(it.user, 46, false),
+        h('div', { class: 'act-main' }, h('span', {}, h('b', { text: it.user.name }), h('span', { class: 'act-t' , text: ' ' + actText(it) })), h('small', { text: ago(it.created) })));
+      if (it.kind === 'follow:request') {
+        const done = t => row.querySelector('.act-acts')?.replaceWith(h('small', { class: 'act-done', text: t }));
+        row.append(h('div', { class: 'act-acts' },
+          h('button', { class: 'btn-small primary', text: 'Accepter', onclick: async () => { try { await api('/api/follow/accept', { id: it.user.id }); profCache.delete(me.username); done('Accepté'); } catch (ex) { toast(ex.message); } } }),
+          h('button', { class: 'btn-small', text: 'Refuser', onclick: async () => { try { await api('/api/follow/decline', { id: it.user.id }); done('Refusé'); } catch (ex) { toast(ex.message); } } })));
+      }
+      return row;
+    }) : [h('div', { class: 'act-empty' }, ic('heart', 40), h('b', { text: 'Rien pour l’instant' }), h('span', { text: 'Les j’aime, commentaires et nouveaux abonnés apparaîtront ici.' }))]));
+  } catch (ex) { pg.body.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
+}
+
+/* ================= ARCHIVE DES STORIES ================= */
+let storiesBackup = null;
+async function openArchive() {
+  const pg = openPage('Archive des stories');
+  pg.body.append(h('p', { class: 'hint-box', text: 'Chargement…' }));
+  try {
+    const { stories: list } = await api('/api/stories/archive');
+    if (!list.length) { pg.body.replaceChildren(h('div', { class: 'act-empty' }, ic('archive', 40), h('b', { text: 'Aucune story archivée' }), h('span', { text: 'Tes stories restent ici après leurs 24 h, rien n’est perdu.' }))); return; }
+    const tiles = list.map((st, i) => {
+      const t = h('button', { class: 'arch-tile', 'aria-label': 'Ouvrir la story', onclick: () => openArchiveStory(list, i, pg) });
+      const f = renderFrame({ media: st.media, kind: st.kind, meta: { ...(st.meta || {}), ar: (st.meta && st.meta.ar) || .5625 } });
+      f.style.width = '100%'; t.append(f);
+      t.append(h('span', { class: 'arch-date', text: new Date(st.created).toLocaleDateString(LOC, { day: 'numeric', month: 'short' }) }),
+        h('span', { class: 'arch-stat' }, ic('eye', 12), String(st.views || 0), ic('heart', 12), String(st.likes || 0)));
+      return t;
+    });
+    pg.body.replaceChildren(h('p', { class: 'arch-hint', text: `${list.length} story${list.length > 1 ? ' archivées' : ' archivée'} · visibles uniquement par toi` }), h('div', { class: 'arch-grid' }, tiles));
+  } catch (ex) { pg.body.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
+}
+function openArchiveStory(list, i, pg) {
+  const asc = list.slice().sort((a, b) => a.id - b.id);
+  storiesBackup = stories;
+  stories = [{ user: me, stories: asc }];
+  openStory(0, asc.findIndex(x => x.id === list[i].id));
+}
+
+/* ================= AUTORISATIONS ================= */
+async function askMedia(c) {
+  const st = await navigator.mediaDevices.getUserMedia(c);
+  st.getTracks().forEach(t => t.stop());
+}
+async function permState(name) {
+  try { return (await navigator.permissions.query({ name })).state; } catch { return 'prompt'; }
+}
+function permissionsPage(first) {
+  const items = [
+    { id: 'mic', icon: 'mic', color: '#ff453a', title: 'Microphone', sub: 'Pour les messages vocaux et les appels', state: () => permState('microphone'), ask: () => askMedia({ audio: true }) },
+    { id: 'cam', icon: 'camera', color: '#0a84ff', title: 'Caméra', sub: 'Pour les appels vidéo et les photos dans les stories', state: () => permState('camera'), ask: () => askMedia({ video: true }) },
+    { id: 'push', icon: 'bell', color: '#ff9f0a', title: 'Notifications', sub: 'Messages, appels et activité, même quand Clik est fermé', state: async () => { const s = await pushState(); return s === 'on' ? 'granted' : s === 'denied' ? 'denied' : s === 'ios-install' ? 'ios' : s === 'unsupported' ? 'na' : 'prompt'; }, ask: enablePush },
+    { id: 'photos', icon: 'photo', color: '#30d158', title: 'Photos et vidéos', sub: 'Rien à autoriser : Clik te laisse choisir tes photos à chaque fois.', state: async () => 'info' },
+  ];
+  const finish = () => { store.set('clik-onboarded', '1'); pg.close(); };
+  const pg = openPage('Autorisations', { onClose: () => store.set('clik-onboarded', '1') });
+  const rows = items.map(it => {
+    const right = h('span');
+    const paint = async () => {
+      const st = await it.state();
+      if (st === 'granted') right.replaceChildren(h('span', { class: 'pill blue', text: 'Autorisé' }));
+      else if (st === 'info') right.replaceChildren(h('span', { class: 'pill', text: 'Rien à faire' }));
+      else if (st === 'denied') right.replaceChildren(h('span', { class: 'pill', text: 'Refusé : à changer dans les réglages du téléphone' }));
+      else if (st === 'ios') right.replaceChildren(h('span', { class: 'pill', text: 'Ajoute d’abord Clik à l’écran d’accueil' }));
+      else if (st === 'na') right.replaceChildren(h('span', { class: 'pill', text: 'Indisponible ici' }));
+      else right.replaceChildren(h('button', { class: 'btn-small primary', text: 'Autoriser', onclick: async () => { try { await it.ask(); } catch (ex) { if (ex?.message && it.id === 'push') toast(ex.message); } paint(); } }));
+    };
+    paint();
+    return sRow({ icon: it.icon, color: it.color, title: it.title, sub: it.sub, right });
+  });
+  pg.body.append(h('div', { class: 'pg-intro' }, h('h3', { text: first ? 'Bienvenue sur Clik' : 'Ce que Clik peut utiliser' }), h('p', { text: 'Autorise ce dont Clik a besoin pour que tout marche sans te demander à chaque fois. Tu peux tout changer plus tard.' })),
+    h('div', { class: 's-group' }, rows),
+    h('div', { class: 'pg-foot' },
+      h('button', { class: 'btn-primary', onclick: async () => { for (const it of items) { if (it.id === 'photos') continue; if ((await it.state()) === 'prompt') { try { await it.ask(); } catch {} } } finish(); } }, h('span', { text: 'Tout autoriser' })),
+      h('button', { class: 'link-btn center', text: first ? 'Plus tard' : 'Fermer', onclick: finish })));
 }
 
 /* ================= SÉCURITÉ, CONFIDENTIALITÉ ================= */
@@ -1226,6 +1381,19 @@ function qualitySeg() {
     } })));
   return seg;
 }
+const TILE = { blue: '#0a84ff', orange: '#ff9f0a', red: '#ff453a', green: '#30d158', gray: '#8e8e93', purple: '#bf5af2', pink: '#ff375f', teal: '#32ade6' };
+function sRow({ icon, color, title, sub, right, onclick, danger }) {
+  const el = h(onclick ? 'button' : 'div', { class: 's-row' + (onclick ? ' link' : '') + (danger ? ' danger' : ''), onclick },
+    h('span', { class: 's-ico', style: `background:${color}` }, ic(icon, 17)),
+    h('div', { class: 'grow' }, h('div', { class: 's-t', text: title }), sub ? h('small', { text: sub }) : null),
+    right || null, (onclick && !right && !danger) ? h('span', { class: 'chev', text: '›' }) : null);
+  return el;
+}
+function langSeg() {
+  const seg = h('div', { class: 'seg' }, [['fr', 'Français'], ['en', 'English']].map(([v, l]) =>
+    h('button', { 'aria-pressed': String(LANG === v), text: l, onclick: () => { if (v === LANG) return; store.set('clik-lang', v); location.reload(); } })));
+  return seg;
+}
 function accentPicker() {
   const cur = Number(store.get('clik-accent')) || 0;
   const box = h('div', { class: 'accents' }, ACCENTS.map((a, i) => h('button', { class: 'acc' + (cur === i ? ' on' : ''), style: `background:${a[0]}`, 'aria-label': a[2], title: a[2], onclick: () => {
@@ -1236,69 +1404,70 @@ function accentPicker() {
 function renderSettings() {
   const pane = $('pane-settings');
   const theme = store.get('clik-theme') || 'auto';
-  const seg = h('div', { class: 'seg' }, [['auto', 'Auto'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) =>
+  const seg = h('div', { class: 'seg' }, [['auto', 'Auto'], ['light', EN ? 'Light' : 'Clair'], ['dark', EN ? 'Dark' : 'Sombre']].map(([v, l]) =>
     h('button', { 'aria-pressed': String(theme === v), text: l, onclick: () => {
       store.set('clik-theme', v);
       if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
+      applyAccent();
       seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === l)));
     } })));
-  const notifBtn = h('span', { class: 'pill', text: '…' });
+  const notifBtn = h('span');
   pushState().then(st => {
     const set = (...n) => notifBtn.replaceChildren(...n);
-    const refresh = () => renderSettings();
-    if (st === 'on') set(switchBtn(true, async v => { if (!v) { await disablePush(); refresh(); } }, 'Notifications'));
-    else if (st === 'off') set(h('button', { class: 'btn-small primary', text: 'Activer', onclick: async () => { try { await enablePush(); toast('Notifications activées'); refresh(); } catch (ex) { toast(ex.message); } } }));
-    else if (st === 'denied') set(h('span', { class: 'pill', text: 'Bloquées dans les réglages' }));
-    else if (st === 'ios-install') set(h('span', { class: 'pill', text: 'Ajoute Clik à l’écran d’accueil' }));
-    else set(h('span', { class: 'pill', text: 'Non disponibles ici' }));
+    if (st === 'on') set(switchBtn(true, async v => { if (!v) { await disablePush(); renderSettings(); } }, 'Notifications'));
+    else if (st === 'off') set(h('button', { class: 'btn-small primary', text: 'Activer', onclick: async () => { try { await enablePush(); toast('Notifications activées'); renderSettings(); } catch (ex) { toast(ex.message); } } }));
+    else if (st === 'denied') set(h('span', { class: 'pill', text: 'Bloquées' }));
+    else if (st === 'ios-install') set(h('span', { class: 'pill', text: 'Installe l’app' }));
+    else set(h('span', { class: 'pill', text: 'Indisponible' }));
   });
   const reqCount = h('span', { class: 'pill blue', hidden: true });
   api('/api/follow/requests').then(({ users }) => { if (users.length) { reqCount.textContent = users.length; reqCount.hidden = false; } }).catch(() => {});
-  const blockedBox = h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('span', { class: 'grow', style: 'color:var(--muted)', text: 'Chargement…' })));
+  const blockedCount = h('span', { class: 'pill', hidden: true });
+  api('/api/blocks').then(({ users }) => { if (users.length) { blockedCount.textContent = users.length; blockedCount.hidden = false; } }).catch(() => {});
+  const chev = h('span', { class: 'chev', text: '›' });
   const content = h('div', { class: 's-wrap' },
     h('div', { class: 's-head' }, h('button', { class: 'icon-btn', 'aria-label': 'Retour au profil', onclick: () => setTab('me') }, ic('back', 22))),
     h('h1', { text: 'Réglages' }),
-    h('div', { class: 's-label', text: 'Compte' }),
+    h('button', { class: 's-card', onclick: () => setTab('me') }, avatar(me, 62, false),
+      h('div', { class: 'grow' }, h('b', { text: me.name }), h('small', { text: '@' + me.username })), h('span', { class: 'chev', text: '›' })),
     h('div', { class: 's-group' },
-      h('button', { class: 's-row link', onclick: () => setTab('me') }, avatar(me, 44, false),
-        h('div', { class: 'grow' }, h('b', { text: me.name }), h('small', { class: 'mono', text: '@' + me.username })),
-        h('span', { class: 'mono', style: 'color:var(--muted)', text: 'Voir ›' })),
-      h('button', { class: 's-row link', onclick: async () => { await openProfileThenEdit(); } }, h('div', { class: 'grow', text: 'Modifier le profil' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' })),
-      h('button', { class: 's-row link', onclick: () => emailModal(false) }, h('div', { class: 'grow' }, h('span', { text: 'E-mail de récupération' }), h('small', { text: me.email || 'Pas encore ajouté, ton compte n’est pas protégé' })), me.email ? h('span', { class: 'pill blue', text: 'Confirmé' }) : h('span', { class: 'mono', style: 'color:var(--blue)', text: 'Ajouter' }))),
-    h('div', { class: 's-label', text: 'Sécurité' }),
-    h('div', { class: 's-group' }, h('button', { class: 's-row link', onclick: passwordModal }, h('div', { class: 'grow', text: 'Changer le mot de passe' }), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' }))),
-    h('div', { class: 's-label', text: 'Qualité' }),
-    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Qualité des envois' }), h('small', { text: 'Maximale : photos et vidéos envoyées sans aucune perte. Normale : plus légères, plus rapides.' })), qualitySeg())),
-    h('div', { class: 's-label', text: 'Apparence' }),
-    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow', text: 'Thème' }), seg),
-      h('div', { class: 's-row' }, h('div', { class: 'grow', text: 'Couleur' }), accentPicker())),
-    h('div', { class: 's-label', text: 'Sons et alertes' }),
+      sRow({ icon: 'edit', color: TILE.blue, title: 'Modifier le profil', onclick: () => openProfileThenEdit() }),
+      sRow({ icon: 'mail', color: me.email ? TILE.green : TILE.orange, title: 'E-mail de récupération', sub: me.email || 'Pas encore ajouté, ton compte n’est pas protégé', right: me.email ? h('span', { class: 'pill blue', text: 'Confirmé' }) : null, onclick: () => emailModal(false) }),
+      sRow({ icon: 'key', color: TILE.gray, title: 'Mot de passe', onclick: passwordModal })),
     h('div', { class: 's-group' },
-      h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Son des messages' }), h('small', { text: 'Un petit bip à chaque message reçu' })),
-        switchBtn(store.get('clik-sound') !== 'off', v => store.set('clik-sound', v ? 'on' : 'off'), 'Son des messages')),
-      h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Notifications' }), h('small', { text: 'Messages, appels et activité, même quand Clik est fermé' })), notifBtn)),
-    h('div', { class: 's-label', text: 'Confidentialité' }),
+      sRow({ icon: 'bell', color: TILE.red, title: 'Notifications', sub: 'Messages, appels et activité, même quand Clik est fermé', right: notifBtn }),
+      sRow({ icon: 'vol', color: TILE.pink, title: 'Son des messages', right: switchBtn(store.get('clik-sound') !== 'off', v => store.set('clik-sound', v ? 'on' : 'off'), 'Son des messages') }),
+      sRow({ icon: 'shield', color: TILE.teal, title: 'Autorisations', sub: 'Micro, caméra, notifications', onclick: () => permissionsPage(false) })),
     h('div', { class: 's-group' },
-      h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Compte privé' }), h('small', { text: 'Seuls tes abonnés acceptés voient tes publications' })),
-        switchBtn(!!me.private, async v => { try { await api('/api/privacy', { private: v }); me.private = v; profCache.delete(me.username); toast(v ? 'Ton compte est privé' : 'Ton compte est public'); renderSettings(); } catch (ex) { toast(ex.message); } }, 'Compte privé')),
-      h('button', { class: 's-row link', onclick: requestsModal }, h('div', { class: 'grow', text: 'Demandes d’abonnement' }), reqCount, h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' })),
-      h('button', { class: 's-row link', onclick: closeFriendsModal }, h('div', { class: 'grow' }, h('div', { text: 'Amis proches' }), h('small', { text: 'Pour tes stories réservées' })), h('span', { class: 'mono', style: 'color:var(--muted)', text: '›' }))),
-    blockedBox,
-    h('div', { class: 's-label', text: 'Installer Clik' }),
-    h('div', { class: 's-group' }, h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('div', { text: 'Sur l’écran d’accueil de l’iPhone' }),
-      h('small', { text: 'Ouvre Clik dans Safari, touche le bouton Partager (le carré avec la flèche), puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })))),
-    h('div', { class: 's-label', text: 'Session' }),
-    h('div', { class: 's-group' }, h('button', { class: 's-row link danger', text: 'Se déconnecter', onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} location.reload(); } }),
-      h('button', { class: 's-row link danger', text: 'Supprimer mon compte', onclick: deleteAccountModal })),
-    h('p', { class: 'hint-box', style: 'text-align:center;padding-top:24px', text: 'Clik · messages, appels audio et vidéo' }));
+      sRow({ icon: 'lock', color: TILE.blue, title: 'Compte privé', sub: 'Seuls tes abonnés acceptés voient tes publications',
+        right: switchBtn(!!me.private, async v => { try { await api('/api/privacy', { private: v }); me.private = v; profCache.delete(me.username); toast(v ? 'Ton compte est privé' : 'Ton compte est public'); renderSettings(); } catch (ex) { toast(ex.message); } }, 'Compte privé') }),
+      sRow({ icon: 'userplus', color: TILE.green, title: 'Demandes d’abonnement', right: reqCount, onclick: requestsModal }),
+      sRow({ icon: 'star', color: TILE.green, title: 'Amis proches', sub: 'Pour tes stories réservées', onclick: closeFriendsModal }),
+      sRow({ icon: 'block', color: TILE.red, title: 'Comptes bloqués', right: blockedCount, onclick: blockedModal })),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'archive', color: TILE.purple, title: 'Archive des stories', sub: 'Retrouve toutes tes anciennes stories', onclick: openArchive }),
+      sRow({ icon: 'photo', color: TILE.teal, title: 'Qualité des envois', sub: 'Maximale : aucune perte. Normale : plus léger.', right: qualitySeg() })),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'moon', color: TILE.gray, title: 'Thème', right: seg }),
+      sRow({ icon: 'palette', color: TILE.pink, title: 'Couleur', right: accentPicker() }),
+      sRow({ icon: 'globe', color: TILE.blue, title: 'Langue', right: langSeg() })),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'download', color: TILE.blue, title: 'Installer sur l’iPhone', sub: 'Safari, bouton Partager, puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} location.reload(); } }),
+      sRow({ icon: 'trash', color: TILE.red, title: 'Supprimer mon compte', danger: true, onclick: deleteAccountModal })),
+    h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
   pane.replaceChildren(content);
-  api('/api/blocks').then(({ users }) => {
-    blockedBox.replaceChildren(h('div', { class: 's-row', style: 'color:var(--muted);font-size:13px' }, h('div', { class: 'grow', text: 'Comptes bloqués' }), h('span', { class: 'mono', text: String(users.length) })),
-      ...(users.length ? users.map(u => h('div', { class: 's-row' }, avatar(u, 40, false),
-        h('div', { class: 'grow' }, h('b', { text: u.name }), h('small', { class: 'mono', text: '@' + u.username })),
-        h('button', { class: 'btn-small', text: 'Débloquer', onclick: async () => { try { await api('/api/unblock', { id: u.id }); iBlocked.set(u.id, false); toast('Débloqué'); renderSettings(); } catch (ex) { toast(ex.message); } } })))
-        : [h('div', { class: 's-row', style: 'color:var(--muted)' }, 'Personne n’est bloqué.')]));
-  }).catch(() => {});
+}
+async function blockedModal() {
+  const list = h('div', { class: 'modal-list' }, h('p', { class: 'hint-box', text: 'Chargement…' }));
+  openModal(h('h3', { text: 'Comptes bloqués' }), list, h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Fermer', onclick: () => { closeModal(); renderSettings(); } })));
+  try {
+    const { users } = await api('/api/blocks');
+    list.replaceChildren(...(users.length ? users.map(u => { const row = h('div', { class: 's-row' }, avatar(u, 40, false), h('div', { class: 'grow' }, h('b', { text: u.name }), h('small', { text: '@' + u.username })),
+      h('button', { class: 'btn-small', text: 'Débloquer', onclick: async () => { try { await api('/api/unblock', { id: u.id }); iBlocked.set(u.id, false); row.remove(); toast('Débloqué'); } catch (ex) { toast(ex.message); } } })); return row; })
+      : [h('p', { class: 'hint-box', text: 'Personne n’est bloqué.' })]));
+  } catch (ex) { list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
 }
 async function openProfileThenEdit() {
   try { const { profile } = await api('/api/profile/' + me.username); editProfile(profile); } catch (ex) { toast(ex.message); }
@@ -1693,7 +1862,7 @@ function openStudio(kind) {
   } })).catch(() => toast('Studio indisponible. Vérifie ta connexion.'));
 }
 function addStory() { openStudio('story'); }
-function ago(ts) { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : `il y a ${Math.floor(m / 60)} h`; }
+function ago(ts) { const m = Math.floor((Date.now() - ts) / 60000); return m < 1 ? 'à l’instant' : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.floor(m / 60)} h` : `il y a ${Math.floor(m / 1440)} j`; }
 function openStory(gi, si) {
   const g = stories[gi]; if (!g) return;
   if (si == null) { const seen = seenSet(); si = g.stories.findIndex(s => !seen.has(s.id)); if (si < 0) si = 0; }
@@ -1722,11 +1891,14 @@ function showStory() {
   $('story-top').replaceChildren(...[avatar(g.user, 36, false),
     h('div', { class: 'who' }, h('b', { text: mineStory ? 'Ta story' : g.user.name }), h('small', { text: ago(st.created) + (st.audience === 'close' ? ' · ★ Amis proches' : '') })),
     h('button', { class: 'icon-btn pp', 'aria-label': 'Pause / lecture', onclick: togglePause }, ppIcon(false)),
+    mineStory ? h('button', { class: 'icon-btn', 'aria-label': 'Modifier', onclick: () => editStoryModal(st) }, ic('edit', 19)) : null,
     mineStory ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: deleteStory }, ic('trash', 20)) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closeStory }, ic('close', 22))].filter(Boolean));
   $('story-cap').textContent = st.caption || '';
   paintStoryLike(st, mineStory);
   paintStoryReply(g, st, mineStory);
+  paintStoryViews(st, mineStory);
+  if (!mineStory && !viewedStories.has(st.id)) { viewedStories.add(st.id); api('/api/stories/view', { id: st.id }).catch(() => {}); }
   const box = $('story-media'); box.replaceChildren();
   const meta = st.meta || {};
   ambient($('story'), st.kind === 'image' && st.media ? 'url(' + mu(st.media) + ') center/cover' : (st.media ? BGS[14] : (BGS[meta.bg] || BGS[0])));
@@ -1749,6 +1921,47 @@ function showStory() {
     sv.tick = t => { if (!alive() || sv.paused) return; const p = Math.min(1, (sv.elapsed + t - sv.t0) / D); fill.style.width = p * 100 + '%'; if (p >= 1) nextStory(); else sv.raf = requestAnimationFrame(sv.tick); };
     sv.raf = requestAnimationFrame(sv.tick);
   }
+}
+const viewedStories = new Set();
+function paintStoryViews(st, mine) {
+  let b = $('story-views');
+  if (!b) { b = h('button', { id: 'story-views', class: 'story-views' }); $('story').append(b); }
+  b.hidden = !mine;
+  if (!mine) return;
+  b.replaceChildren(ic('eye', 20), h('span', { text: `${st.views || 0} vue${(st.views || 0) > 1 ? 's' : ''}` }));
+  b.onclick = e => { e.stopPropagation(); viewersSheet(st); };
+}
+async function viewersSheet(st) {
+  const wasPaused = sv?.paused; if (sv && !sv.paused) togglePause();
+  const list = h('div', { class: 'cm-list' }, h('p', { class: 'cm-empty', text: 'Chargement…' }));
+  const title = h('b', { text: 'Vues' });
+  const close = () => { sheet.classList.add('out'); setTimeout(() => sheet.remove(), 200); if (sv && sv.paused && !wasPaused) togglePause(); };
+  const sheet = h('div', { class: 'cm-sheet', onclick: e => { if (e.target === sheet) close(); } },
+    h('div', { class: 'cm-card short' }, h('div', { class: 'cm-head' }, h('span', { class: 'cm-grab' }), title, h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: close }, ic('close', 20))), list));
+  document.body.append(sheet);
+  try {
+    const { viewers } = await api('/api/stories/viewers?id=' + st.id);
+    st.views = viewers.length; paintStoryViews(st, true);
+    title.textContent = viewers.length ? `${viewers.length} vue${viewers.length > 1 ? 's' : ''}` : 'Vues';
+    list.replaceChildren(...(viewers.length ? viewers.map(v => h('div', { class: 'cm-row' }, avatar(v, 40, false),
+      h('div', { class: 'cm-body' }, h('div', {}, h('b', { text: v.name })), h('small', { text: '@' + v.username + ' · ' + ago(v.created) })),
+      v.liked ? h('span', { class: 'v-like', 'aria-label': 'A aimé' }, ic('heart', 18)) : null)) : [h('p', { class: 'cm-empty', text: 'Personne n’a encore vu cette story.' })]));
+  } catch (ex) { list.replaceChildren(h('p', { class: 'cm-empty', text: ex.message })); }
+}
+function editStoryModal(st) {
+  const wasPaused = sv?.paused; if (sv && !sv.paused) togglePause();
+  let aud = st.audience || 'all';
+  const cap = h('input', { value: st.caption || '', maxlength: 150, placeholder: 'Ajoute une légende' });
+  const seg = h('div', { class: 'seg' }, [['all', 'Tous mes abonnés'], ['close', '★ Amis proches']].map(([v, l]) => h('button', { 'aria-pressed': String(aud === v), text: l, onclick: () => { aud = v; seg.querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-pressed', String(['all', 'close'][i] === v))); } })));
+  const done = () => { closeModal(); if (sv && sv.paused && !wasPaused) togglePause(); };
+  const save = h('button', { class: 'btn-small primary', text: 'Enregistrer' });
+  save.onclick = async () => {
+    save.disabled = true;
+    try { const r = await api('/api/stories/edit', { id: st.id, caption: cap.value, audience: aud }); st.caption = r.caption; st.audience = r.audience; $('story-cap').textContent = st.caption || ''; toast('Story modifiée'); done(); if (sv) { const keep = sv.paused; showStory(); } }
+    catch (ex) { toast(ex.message); save.disabled = false; }
+  };
+  openModal(h('h3', { text: 'Modifier la story' }), field('Légende', cap), h('div', { class: 's-label', style: 'margin:14px 0 8px', text: 'Qui peut la voir' }), seg,
+    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: done }), save));
 }
 function paintStoryReply(g, st, mine) {
   const f = $('story-reply'), inp = $('story-reply-in');
@@ -1792,6 +2005,7 @@ function prevStory() {
 }
 function closeStory() {
   stopStoryTimers(); stopMusic(); sv = null;
+  if (storiesBackup) { stories = storiesBackup; storiesBackup = null; }
   $('story').hidden = true; $('story-media').replaceChildren();
   $('story').querySelectorAll('.music-chip').forEach(n => n.remove());
   renderStories();
@@ -1814,8 +2028,9 @@ function showPost() {
   pv.paused = false;
   const hasSound = !!meta?.music;
   $('pview-top').replaceChildren(...[avatar(p, 36, false),
-    h('div', { class: 'who' }, h('b', { text: p.name }), h('small', { text: new Date(po.created).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) })),
+    h('div', { class: 'who' }, h('b', { text: p.name }), h('small', { text: new Date(po.created).toLocaleDateString(LOC, { day: 'numeric', month: 'long', year: 'numeric' }) })),
     hasSound ? h('button', { class: 'icon-btn pp', 'aria-label': 'Musique : pause / lecture', onclick: () => { pv.paused = !pv.paused; if (pv.paused) curMusic?.pause(); else curMusic?.play().catch(() => {}); $('pview-top').querySelector('.pp').replaceChildren(ppIcon(pv.paused)); } }, ppIcon(false)) : null,
+    p.isMe ? h('button', { class: 'icon-btn', 'aria-label': 'Modifier la légende', onclick: () => editPostModal(po) }, ic('edit', 19)) : null,
     p.isMe ? h('button', { class: 'icon-btn' + (po.pinned ? ' on' : ''), 'aria-label': po.pinned ? 'Détacher' : 'Épingler sur mon profil', onclick: () => pinPost(p, po) }, ic('pin', 20)) : null,
     p.isMe ? h('button', { class: 'icon-btn', 'aria-label': 'Supprimer', onclick: () => deletePost(p, po) }, ic('trash', 20)) : null,
     h('button', { class: 'icon-btn', 'aria-label': 'Fermer', onclick: closePost }, ic('close', 22))].filter(Boolean));
@@ -1826,10 +2041,23 @@ function showPost() {
   if (po.caption) foot.push(h('div', { text: po.caption }));
   const cb = h('button', { class: 'pv-cm' }); const paint = () => cb.replaceChildren(ic('comment', 20), h('span', { text: po.comments ? `${po.comments} commentaire${po.comments > 1 ? 's' : ''}` : 'Commenter' }));
   paint(); cb.onclick = () => openComments('post', po.id, n => { po.comments = n; paint(); });
-  foot.push(cb);
+  const lk = h('button', { class: 'pv-like' + (po.liked ? ' on' : ''), 'aria-label': 'J’aime' });
+  const paintLk = () => { lk.className = 'pv-like' + (po.liked ? ' on' : ''); lk.replaceChildren(ic('heart', 20), h('span', { text: po.likes ? String(po.likes) : 'J’aime' })); };
+  paintLk();
+  lk.onclick = () => {
+    const want = !po.liked; po.liked = want; po.likes = Math.max(0, (po.likes || 0) + (want ? 1 : -1)); paintLk();
+    api('/api/posts/like', { id: po.id, like: want }).then(d => { po.liked = d.liked; po.likes = d.likes; paintLk(); }).catch(ex => { po.liked = !want; po.likes += want ? -1 : 1; paintLk(); toast(ex.message); });
+  };
+  foot.push(h('div', { class: 'pv-actions' }, lk, cb));
   if (hasSound) { foot.push(musicChip(meta.music, 'spin')); startMusic(meta.music); }
   $('pview-foot').replaceChildren(...foot);
   $('pview-prev').hidden = i === 0; $('pview-next').hidden = i === list.length - 1;
+}
+function editPostModal(po) {
+  const cap = h('textarea', { maxlength: 300, rows: 3, placeholder: 'Ajoute une légende' }); cap.value = po.caption || '';
+  const save = h('button', { class: 'btn-small primary', text: 'Enregistrer' });
+  save.onclick = async () => { save.disabled = true; try { await api('/api/posts/edit', { id: po.id, caption: cap.value }); po.caption = cap.value.trim(); profCache.delete(me.username); closeModal(); showPost(); toast('Légende modifiée'); } catch (ex) { toast(ex.message); save.disabled = false; } };
+  openModal(h('h3', { text: 'Modifier la légende' }), field('Légende', cap), h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), save));
 }
 async function pinPost(p, po) {
   try { const r = await api('/api/posts/pin', { id: po.id, pin: !po.pinned }); po.pinned = r.pinned ? 1 : 0; toast(r.pinned ? 'Épinglée en haut de ton profil' : 'Publication détachée'); profCache.delete(p.username); showPost(); }

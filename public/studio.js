@@ -5,7 +5,8 @@ const C = window.Clik;
 const { h, ic, api, toast, avatar, uploadMedia, prepareImage, prepareVideo, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType } = C;
 const $$ = (el, sel) => el.querySelector(sel);
 
-const FILTERS = [['none', 'Original'], ['chrome', 'Chrome'], ['cyber', 'Cyber'], ['polaroid', 'Polaroid'], ['noir', 'Noir'], ['soft', 'Doux'], ['vhs', 'VHS'], ['candy', 'Candy']];
+const LANG_EN = (() => { try { return (localStorage.getItem('clik-lang') || ((navigator.language || 'fr').slice(0, 2) === 'en' ? 'en' : 'fr')) === 'en'; } catch { return false; } })();
+const FILTERS = [['none', 'Original'], ['chrome', 'Chrome'], ['cyber', 'Cyber'], ['polaroid', 'Polaroid'], ['noir', LANG_EN ? 'Mono' : 'Noir'], ['soft', LANG_EN ? 'Soft' : 'Doux'], ['vhs', 'VHS'], ['candy', 'Candy']];
 const STYLES = [['plain', 'Simple'], ['bubble', 'Bulle'], ['neon', 'Néon'], ['chrome', 'Chrome'], ['mono', 'Mono'], ['outline', 'Contour']];
 const SWATCHES = ['#ffffff', '#0b0b0f', '#2438ff', '#ff3b30', '#ffe14a', '#14a660', '#ff5fa2', '#00e1ff'];
 const EMOJI = {
