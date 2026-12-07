@@ -69,6 +69,7 @@ const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>',
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  flip: '<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2"/><path d="M20 4v4h-4M4 20v-4h4"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 14 0M19 8v6M16 11h6"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
@@ -231,7 +232,29 @@ $('auth-form').onsubmit = async e => {
 };
 
 /* ================= ENTRÉE ================= */
+const wipeLocal = () => { try { Object.keys(localStorage).filter(k => k === 'clik-boot' || k.startsWith('clik-t') || k === 'clik-stories').forEach(k => localStorage.removeItem(k)); } catch {} };
+let snapT;
+function saveSnap() {
+  clearTimeout(snapT);
+  snapT = setTimeout(() => { if (me) store.set('clik-boot', JSON.stringify({ user: me, cv: { conversations: [...convos.values()] } })); }, 600);
+}
 async function boot() {
+  let snap = null; try { snap = JSON.parse(store.get('clik-boot') || 'null'); } catch {}
+  if (snap && snap.user && snap.cv) {
+    // l'app s'ouvre tout de suite avec ce que le téléphone connaît, puis se met à jour
+    try { await enter(snap.user, snap.cv); } catch {}
+    const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
+    const first = await window.__me;
+    if (!first) {
+      if (navigator.onLine === false) return;
+      wipeLocal(); location.reload(); return;
+    }
+    me = { ...me, ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status };
+    refreshMeIcon(); setActBadge(first.activity || 0);
+    const cv = await window.__cv; if (cv) { await loadConvos(cv); renderList(); }
+    saveSnap();
+    return;
+  }
   try {
     const first = await window.__me;
     if (!first) throw 0;
@@ -417,7 +440,7 @@ function renderList() {
         h('div', { class: 'row-sub' + (c.unread ? ' strong' : ''), text: previewOf(c) })),
       c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null)));
   }
-  updateBadges();
+  updateBadges(); saveSnap();
 }
 
 /* ================= DÉCOUVRIR ================= */
@@ -453,10 +476,13 @@ async function openChat(id, hint) {
   $('msgs').replaceChildren();
   $('composer').hidden = false; $('recorder').hidden = true; $('blocked-note').hidden = true;
   renderList();
+  if (!threads.has(id)) { try { const c0 = JSON.parse(store.get('clik-t' + id) || 'null'); if (c0) { threads.set(id, c0); hasMore.set(id, true); } } catch {} }
+  if (threads.has(id)) renderThread();
   try {
     const data = await api('/api/messages/' + id);
     if (chatId !== id) return;
     threads.set(id, data.messages); hasMore.set(id, data.more);
+    store.set('clik-t' + id, JSON.stringify(data.messages.slice(-40)));
     iBlocked.set(id, data.blocked);
     if (!convos.has(id)) convos.set(id, { user: data.user, last: null, unread: 0 });
     convos.get(id).unread = 0; convos.get(id).user = data.user;
@@ -1333,7 +1359,7 @@ function deleteAccountModal() {
   const err = h('p', { class: 'form-error', hidden: true }), go = h('button', { class: 'btn-small danger', text: 'Supprimer pour toujours' });
   go.onclick = async () => {
     err.hidden = true; go.disabled = true;
-    try { await api('/api/account/delete', { password: pw.value }); location.reload(); }
+    try { await api('/api/account/delete', { password: pw.value }); wipeLocal(); location.reload(); }
     catch (ex) { err.textContent = ex.message; err.hidden = false; go.disabled = false; }
   };
   openModal(h('h3', { text: 'Supprimer mon compte' }),
@@ -1454,7 +1480,7 @@ function renderSettings() {
     h('div', { class: 's-group' },
       sRow({ icon: 'download', color: TILE.blue, title: 'Installer sur l’iPhone', sub: 'Safari, bouton Partager, puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })),
     h('div', { class: 's-group' },
-      sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} location.reload(); } }),
+      sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } }),
       sRow({ icon: 'trash', color: TILE.red, title: 'Supprimer mon compte', danger: true, onclick: deleteAccountModal })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
   pane.replaceChildren(content);
@@ -1746,11 +1772,12 @@ function pickMedia(o) {
 
 /* ================= STORIES ================= */
 let stories = [], storiesAt = 0, sv = null;
+try { stories = JSON.parse(store.get('clik-stories') || '[]'); } catch {}
 const seenSet = () => { try { return new Set(JSON.parse(store.get('clik-seen') || '[]')); } catch { return new Set(); } };
 function markSeen(id) { const s = seenSet(); s.add(id); store.set('clik-seen', JSON.stringify([...s].slice(-500))); }
 async function loadStories(force) {
   if (force || Date.now() - storiesAt > 4000) {
-    try { stories = (await api('/api/stories')).groups; storiesAt = Date.now(); } catch {}
+    try { stories = (await api('/api/stories')).groups; storiesAt = Date.now(); store.set('clik-stories', JSON.stringify(stories)); } catch {}
   }
   renderStories();
 }

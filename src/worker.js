@@ -842,12 +842,14 @@ async function api(req, env, url) {
     const user = await db.prepare('SELECT id, username, name, avatar FROM users WHERE id = ?').bind(other).first();
     if (!user) return err('Utilisateur introuvable.', 404);
     const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
-    const { results } = await db.prepare(`SELECT * FROM messages
-      WHERE ((sender = ?1 AND recipient = ?2) OR (sender = ?2 AND recipient = ?1)) AND id < ?3
-      ORDER BY id DESC LIMIT 60`).bind(me.id, other, before).all();
-    const upd = await db.prepare('UPDATE messages SET read = 1 WHERE sender = ? AND recipient = ? AND read = 0').bind(other, me.id).run();
+    const [{ results }, upd, bl] = await db.batch([
+      db.prepare(`SELECT * FROM messages
+        WHERE ((sender = ?1 AND recipient = ?2) OR (sender = ?2 AND recipient = ?1)) AND id < ?3
+        ORDER BY id DESC LIMIT 60`).bind(me.id, other, before),
+      db.prepare('UPDATE messages SET read = 1 WHERE sender = ? AND recipient = ? AND read = 0').bind(other, me.id),
+      db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, other)]);
     if (upd.meta.changes) await hub(env).notify(other, 'msg:read', { by: me.id });
-    const blocked = !!(await db.prepare('SELECT 1 FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, other).first());
+    const blocked = !!bl.results.length;
     return json({ messages: results.reverse(), user, blocked, more: results.length === 60 });
   }
 

@@ -55,14 +55,78 @@ function open({ kind, onDone }) {
   const hasBase = () => !!st.file || st.textOnly;
   const dirty = () => !!(st.file || st.layers.length || st.music || st.textOnly);
   function tryClose() { if (dirty() && !confirm('Abandonner cette création ?')) return; close(); }
-  function close() { stopPreview(); if (st.local) URL.revokeObjectURL(st.local); root.remove(); document.removeEventListener('keydown', onKey); opened = false; }
+  function close() { stopCam(); stopPreview(); if (st.local) URL.revokeObjectURL(st.local); root.remove(); document.removeEventListener('keydown', onKey); opened = false; }
   const onKey = e => { if (e.key === 'Escape' && !root.querySelector('.text-edit')) { if (!sheet.hidden) closeSheet(); else tryClose(); } };
   document.addEventListener('keydown', onKey);
 
   /* ---------- étape 1 : choisir le fond ---------- */
+  /* ---------- appareil photo intégré (comme Instagram) ---------- */
+  let cam = null;   // { stream, facing, video, rec }
+  function stopCam() { if (cam) { try { cam.rec && cam.rec.state === 'recording' && cam.rec.stop(); } catch {} cam.stream && cam.stream.getTracks().forEach(t => t.stop()); cam = null; } root.classList.remove('is-cam'); }
+  async function startCam(facing) {
+    const tryGet = async c => navigator.mediaDevices.getUserMedia(c);
+    let stream;
+    try { stream = await tryGet({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: kind === 'story' }); }
+    catch { stream = await tryGet({ video: { facingMode: facing }, audio: false }); }
+    return stream;
+  }
+  async function camStage() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+    const gal = h('input', { type: 'file', accept: kind === 'story' ? 'image/*,video/*' : 'image/*', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) { stopCam(); setBase(f); } } });
+    const video = h('video', { class: 'cam-video', autoplay: '', muted: '', playsinline: '' }); video.muted = true;
+    const ring = h('div', { class: 'cam-ring' }), shutter = h('button', { class: 'cam-shutter', 'aria-label': 'Prendre une photo' }, ring, h('i'));
+    const flip = h('button', { class: 'cam-btn', 'aria-label': 'Changer de caméra' }, ic('flip', 24));
+    const close_ = h('button', { class: 'cam-btn cam-x', 'aria-label': 'Fermer', onclick: tryClose }, ic('close', 24));
+    const galBtn = h('button', { class: 'cam-gal', 'aria-label': 'Photo ou vidéo de la galerie', onclick: () => gal.click() }, ic('photo', 22));
+    const aa = h('button', { class: 'cam-aa', 'aria-label': 'Texte seul', onclick: () => { stopCam(); st.textOnly = true; build(); } }, 'Aa');
+    const hint = h('div', { class: 'cam-hint', text: kind === 'story' ? 'Touche pour une photo · maintiens pour une vidéo' : 'Touche pour prendre une photo' });
+    const box = h('div', { class: 'st-cam' }, video, close_, flip, h('div', { class: 'cam-bottom' }, hint, h('div', { class: 'cam-row' }, galBtn, shutter, aa)), gal);
+    stage.replaceChildren(box); root.classList.add('is-cam'); paintTools(); paintSel();
+    cam = { facing: 'environment', stream: null, video, rec: null };
+    const run = async facing => {
+      if (cam && cam.stream) cam.stream.getTracks().forEach(t => t.stop());
+      const stream = await startCam(facing);
+      if (!cam) { stream.getTracks().forEach(t => t.stop()); return; }
+      cam.stream = stream; cam.facing = facing; video.srcObject = stream; video.classList.toggle('mirror', facing === 'user');
+      video.play().catch(() => {});
+    };
+    try { await run('environment'); } catch { stopCam(); return false; }
+    flip.onclick = () => run(cam.facing === 'user' ? 'environment' : 'user').catch(() => toast('Micro ou caméra introuvable.'));
+    // photo (toucher) ou vidéo (maintenir)
+    let t0 = 0, timer = 0, recording = false, chunks = [], tick = 0;
+    const MAX = 30;
+    const snap = () => {
+      const w = video.videoWidth, hh = video.videoHeight; if (!w) return;
+      const c = document.createElement('canvas'); c.width = w; c.height = hh; c.getContext('2d').drawImage(video, 0, 0, w, hh);
+      c.toBlob(b => { if (!b) return; stopCam(); setBase(new File([b], 'photo.jpg', { type: 'image/jpeg' })); }, 'image/jpeg', .95);
+    };
+    const startRec = () => {
+      if (kind !== 'story' || typeof MediaRecorder === 'undefined' || !cam || !cam.stream) return;
+      const types = ['video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+      const mt = types.find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+      try { cam.rec = new MediaRecorder(cam.stream, mt ? { mimeType: mt, videoBitsPerSecond: 8e6 } : {}); } catch { return; }
+      chunks = []; recording = true; shutter.classList.add('rec'); const rec = cam.rec, begin = Date.now();
+      rec.ondataavailable = e => e.data && e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        clearInterval(tick); const type = (rec.mimeType || mt || 'video/webm').split(';')[0], ext = type.includes('mp4') ? 'mp4' : 'webm';
+        const blob = new Blob(chunks, { type }); if (!cam) return; if (Date.now() - begin < 600 || !blob.size) { recording = false; shutter.classList.remove('rec'); snap(); return; }
+        stopCam(); setBase(new File([blob], 'video.' + ext, { type }));
+      };
+      rec.start(250);
+      tick = setInterval(() => { const f = Math.min(1, (Date.now() - begin) / (MAX * 1000)); ring.style.setProperty('--p', f * 360 + 'deg'); if (f >= 1) stopRec(); }, 80);
+    };
+    const stopRec = () => { clearInterval(tick); try { cam && cam.rec && cam.rec.state === 'recording' && cam.rec.stop(); } catch {} };
+    shutter.addEventListener('pointerdown', e => { e.preventDefault(); t0 = Date.now(); try { shutter.setPointerCapture(e.pointerId); } catch {} timer = setTimeout(startRec, 380); });
+    const up = () => { clearTimeout(timer); if (recording) { recording = false; stopRec(); } else if (t0) snap(); t0 = 0; };
+    shutter.addEventListener('pointerup', up);
+    shutter.addEventListener('pointercancel', () => { clearTimeout(timer); t0 = 0; if (recording) { recording = false; stopRec(); } });
+    return true;
+  }
+
   function renderStage() {
     stage.replaceChildren();
     if (!hasBase()) {
+      if (!st.camTried) { st.camTried = true; camStage().then(ok => { if (!ok && !hasBase()) renderStage(); }); return; }
       const file = h('input', { type: 'file', accept: kind === 'story' ? 'image/*,video/*' : 'image/*', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) setBase(f); } });
       const cam = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) setBase(f); } });
       stage.append(h('div', { class: 'st-empty' },
@@ -93,6 +157,7 @@ function open({ kind, onDone }) {
 
   /* ---------- le cadre d'édition ---------- */
   function build() {
+    stopCam();
     stage.replaceChildren();
     nodes.clear();
     frame = renderFrame({ local: st.local, kind: st.mediaKind, meta: { ar: st.ar, fit: st.fit, filter: st.filter === 'none' ? undefined : st.filter, bg: st.bg, layers: [] } }, { edit: true });

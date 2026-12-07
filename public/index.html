@@ -18,7 +18,7 @@
 <script>try{var t=localStorage.getItem('clik-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}
 // on lance tout de suite les premières requêtes, sans attendre le reste de la page
 window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(function(){return null});
-window.__cv=window.__me.then(function(m){return m?fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null}):null});</script>
+window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null});</script>
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true"><i></i></div>
