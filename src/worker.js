@@ -97,7 +97,7 @@ async function serveMedia(req, env, id) {
   const info = await stub.meta(id);
   if (!info) return err('Fichier introuvable.', 404);
   const size = info.size;
-  const headers = { 'content-type': info.mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+  const headers = { 'content-type': info.mime, 'accept-ranges': 'bytes', 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
   let start = 0, end = size - 1, status = 200;
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
   if (range && (range[1] || range[2])) {
@@ -108,13 +108,15 @@ async function serveMedia(req, env, id) {
   }
   headers['content-length'] = String(end - start + 1);
   if (end - start + 1 <= STEP) return new Response(await stub.getRange(id, start, end), { status, headers });
-  let pos = start;
+  let pos = start, ahead = null;
+  const grab = from => { const to = Math.min(end, from + STEP - 1); return { to, p: stub.getRange(id, from, to) }; };
   const body = new ReadableStream({
     async pull(ctl) {
       if (pos > end) return ctl.close();
-      const to = Math.min(end, pos + STEP - 1);
-      ctl.enqueue(new Uint8Array(await stub.getRange(id, pos, to)));
-      pos = to + 1;
+      const cur = ahead || grab(pos);
+      ahead = cur.to < end ? grab(cur.to + 1) : null;   // on prépare déjà le bloc suivant
+      ctl.enqueue(new Uint8Array(await cur.p));
+      pos = cur.to + 1;
       if (pos > end) ctl.close();
     },
   });
@@ -881,8 +883,22 @@ async function api(req, env, url) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    // photos et vidéos : copie au plus près du téléphone (très rapide à la 2e lecture)
+    const mm = req.method === 'GET' && url.pathname.match(/^\/api\/media\/([a-f0-9]{32})$/);
+    if (mm) {
+      const cache = caches.default, key = new Request(url.origin + url.pathname);
+      const rg = req.headers.get('range');
+      const hit = await cache.match(rg ? new Request(key, { headers: { range: rg } }) : key);
+      if (hit) return hit;
+      const res = await api(req, env, url).catch(e => err('Erreur serveur. Réessaie.', 500));
+      if (res.ok) {
+        const total = Number((res.headers.get('content-range') || '').split('/')[1] || res.headers.get('content-length') || 0);
+        if (total && total <= 60e6) ctx.waitUntil((async () => { const full = await serveMedia(new Request(key), env, mm[1]); if (full.ok) await cache.put(key, full); })().catch(() => {}));
+      }
+      return res;
+    }
     if (url.pathname === '/ws') {
       if (req.headers.get('upgrade') !== 'websocket') return err('WebSocket attendu.', 426);
       const me = await userFromRequest(env, req);
