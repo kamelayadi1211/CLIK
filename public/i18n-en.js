@@ -105,7 +105,7 @@
     'Ajoute ton e-mail pour ne jamais perdre l’accès à ton compte et pouvoir changer ton mot de passe si tu l’oublies. On t’envoie un code pour vérifier que c’est bien toi.': 'Add your email so you never lose access to your account and can reset your password if you forget it. We’ll send you a code to check it’s you.',
     'Cette personne ne pourra plus t’écrire, t’appeler ni voir ton profil. Vous ne serez plus abonnés l’un à l’autre. Tu pourras la débloquer dans les réglages.': 'This person won’t be able to message you, call you or see your profile. You will no longer follow each other. You can unblock them in settings.',
     'Adresse e-mail': 'Email address',
-        'Mise à jour en cours…': 'Updating…', 'Clik est à jour ✓': 'Clik is up to date ✓',
+        'ton_pseudo': 'your_username', 'toi@mail.com': 'you@mail.com', 'Mise à jour en cours…': 'Updating…', 'Clik est à jour ✓': 'Clik is up to date ✓',
     // studio
     'Abandonner cette création ?': 'Discard this creation?', 'Ajoute du texte ou un sticker.': 'Add some text or a sticker.',
     'Ajoute une autre photo, un autocollant ou un GIF de ton appareil. Un GIF reste animé.': 'Add another photo, a sticker or a GIF from your device. A GIF stays animated.',

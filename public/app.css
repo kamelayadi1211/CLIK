@@ -1041,3 +1041,9 @@ body{font-family:var(--f-body);letter-spacing:0;-webkit-font-smoothing:antialias
 .cam-shutter.rec i{inset:22px;background:#ff3b30;border-radius:8px}
 
 .story .amb,.pview .amb{display:none}
+
+/* V11 — logo partout */
+.brand-logo{display:block;width:64px;height:64px;border-radius:22%;margin:0 0 18px;box-shadow:0 2px 12px rgba(0,0,0,.12);-webkit-user-drag:none;user-select:none}
+.brand-logo.big{width:96px;height:96px;margin:0;animation:splash-pulse 1.2s ease-in-out infinite}
+#empty-text{margin-top:4px}
+.brand-logo + #empty-text{margin-top:0}
