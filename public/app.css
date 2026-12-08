@@ -1043,7 +1043,14 @@ body{font-family:var(--f-body);letter-spacing:0;-webkit-font-smoothing:antialias
 .story .amb,.pview .amb{display:none}
 
 /* V11 — logo partout */
-.brand-logo{display:block;width:64px;height:64px;border-radius:22%;margin:0 0 18px;box-shadow:0 2px 12px rgba(0,0,0,.12);-webkit-user-drag:none;user-select:none}
+.brand-logo{display:block;width:64px;height:64px;border-radius:22.5%;margin:0 0 18px;box-shadow:0 6px 22px rgba(80,60,200,.35);-webkit-user-drag:none;user-select:none}
 .brand-logo.big{width:96px;height:96px;margin:0;animation:splash-pulse 1.2s ease-in-out infinite}
 #empty-text{margin-top:4px}
 .brand-logo + #empty-text{margin-top:0}
+
+/* V12 — glisser entre les pages */
+@keyframes sw-l{from{opacity:.0;transform:translateX(34px)}to{opacity:1;transform:none}}
+@keyframes sw-r{from{opacity:.0;transform:translateX(-34px)}to{opacity:1;transform:none}}
+.app.swipe-anim[data-dir="l"] .side,.app.swipe-anim[data-dir="l"] .main{animation:sw-l .24s cubic-bezier(.2,.8,.2,1)}
+.app.swipe-anim[data-dir="r"] .side,.app.swipe-anim[data-dir="r"] .main{animation:sw-r .24s cubic-bezier(.2,.8,.2,1)}
+.pane-chat,.pane-profile{will-change:transform}

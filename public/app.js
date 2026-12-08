@@ -453,7 +453,7 @@ async function renderDiscover(q) {
   try {
     const { users } = await api(q ? '/api/users?q=' + encodeURIComponent(q) : '/api/suggestions');
     if (seq !== searchSeq || tab !== 'discover') return;
-    list.replaceChildren(...(users.length ? users.map(personRow) : [h('p', { class: 'hint-box', text: q ? `Personne avec « ${q} ».` : 'Personne à suggérer pour l’instant. Invite tes amis sur Clik !' })]));
+    list.replaceChildren(...(users.length ? users.map(u => personRow(u)) : [h('p', { class: 'hint-box', text: q ? `Personne avec « ${q} ».` : 'Personne à suggérer pour l’instant. Invite tes amis sur Clik !' })]));
   } catch (ex) { if (seq === searchSeq) list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
 }
 function personRow(u, onClick) {
@@ -2267,7 +2267,66 @@ function addReel() {
 window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
-const VERSION = '2026.12.08-4';
+
+/* ================= GESTES : glisser entre les pages, caméra des stories, retour ================= */
+(function () {
+  const ORDER = ['messages', 'discover', 'reels', 'me'];
+  const blocked = el => el.closest('input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
+  const overlayOpen = () => !!document.querySelector('.pg, .studio, .cm-sheet') || ['story', 'pview', 'call', 'incoming', 'lightbox', 'modal'].some(i => $(i) && !$(i).hidden);
+  let g = null;
+  const root = document.getElementById('app');
+  const detailBack = () => {
+    if (app().dataset.view !== 'detail') return null;
+    if (!$('pane-chat').hidden) return $('back');
+    return document.querySelector('#pane-profile .icon-btn.back');
+  };
+  root.addEventListener('touchstart', e => {
+    if (isDesktop() || e.touches.length !== 1 || overlayOpen() || blocked(e.target)) { g = null; return; }
+    const t = e.touches[0];
+    g = { x: t.clientX, y: t.clientY, dx: 0, mode: '', el: null, t: Date.now() };
+  }, { passive: true });
+  root.addEventListener('touchmove', e => {
+    if (!g) return;
+    const t = e.touches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (!g.mode) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.4) {
+        const back = detailBack();
+        g.mode = back && dx > 0 ? 'back' : 'tab';
+        if (g.mode === 'back') { g.el = $('pane-chat').hidden ? $('pane-profile') : $('pane-chat'); g.el.style.transition = 'none'; }
+      } else { g = null; return; }
+    }
+    g.dx = dx;
+    if (g.mode === 'back' && g.el) g.el.style.transform = `translateX(${Math.max(0, dx)}px)`;
+  }, { passive: true });
+  const end = () => {
+    if (!g || !g.mode) { g = null; return; }
+    const { dx, mode, el } = g, fast = Math.abs(dx) / Math.max(1, Date.now() - g.t) > .5; g = null;
+    if (mode === 'back' && el) {
+      el.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)';
+      if (dx > 90 || (fast && dx > 40)) {
+        el.style.transform = 'translateX(100%)';
+        setTimeout(() => { const b = detailBack(); el.style.transition = ''; el.style.transform = ''; b && b.click(); }, 200);
+      } else { el.style.transform = ''; setTimeout(() => { el.style.transition = ''; }, 230); }
+      return;
+    }
+    if (mode !== 'tab' || (Math.abs(dx) < 70 && !(fast && Math.abs(dx) > 35))) return;
+    const cur = ORDER.indexOf(tab === 'settings' ? 'me' : tab);
+    if (cur < 0) return;
+    if (dx > 0 && cur === 0 && app().dataset.view !== 'detail') { addStory(); return; }   // glisser à droite sur Messages : la caméra
+    const nx = cur + (dx < 0 ? 1 : -1);
+    if (nx < 0 || nx >= ORDER.length) return;
+    app().dataset.dir = dx < 0 ? 'l' : 'r';
+    setTab(ORDER[nx]);
+    const m = document.querySelector('.side, .main'); void m;
+    root.classList.remove('swipe-anim'); void root.offsetWidth; root.classList.add('swipe-anim');
+    setTimeout(() => root.classList.remove('swipe-anim'), 260);
+  };
+  root.addEventListener('touchend', end, { passive: true });
+  root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
+})();
+
+const VERSION = '2026.12.08-6';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

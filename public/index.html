@@ -21,7 +21,7 @@ window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(
 window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null});</script>
 </head>
 <body>
-<div class="splash" id="splash" aria-hidden="true"><img class="brand-logo big" src="/icon-192.png" alt=""></div>
+<div class="splash" id="splash" aria-hidden="true"><img class="brand-logo big" src="/logo-dark-192.png" alt=""></div>
 
 <!-- logo réutilisable -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -51,7 +51,7 @@ window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():nu
 <!-- ============ CONNEXION / INSCRIPTION ============ -->
 <main id="auth" class="auth" hidden>
   <div class="auth-box">
-    <img class="brand-logo" src="/icon-192.png" alt="Clik">
+    <img class="brand-logo" src="/logo-dark-192.png" alt="Clik">
     <h1 class="auth-title" id="auth-title">Content de te revoir</h1>
     <p class="auth-sub" id="auth-sub">Connecte-toi pour retrouver tes discussions.</p>
 
@@ -108,7 +108,7 @@ window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():nu
   <main class="main" id="main">
     <!-- rien d'ouvert -->
     <div class="pane pane-empty" id="pane-empty">
-      <img class="brand-logo" src="/icon-192.png" alt="">
+      <img class="brand-logo" src="/logo-dark-192.png" alt="">
       <p id="empty-text">Choisis une discussion pour commencer.</p>
     </div>
 
