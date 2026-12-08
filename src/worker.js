@@ -882,9 +882,18 @@ async function api(req, env, url) {
   return err('Introuvable.', 404);
 }
 
+let wipeChecked = false;
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    // remise à zéro unique (demandée le 2026-12-08) : vide les photos et vidéos gardées dans le coffre
+    if (!wipeChecked) {
+      wipeChecked = true;
+      try {
+        const done = await env.DB.prepare("SELECT 1 FROM kv WHERE k = 'wipe-20261208'").first();
+        if (!done) { await hub(env).wipeAll(); await env.DB.prepare("INSERT OR IGNORE INTO kv(k, v) VALUES ('wipe-20261208', '1')").run(); }
+      } catch (e) { console.error('wipe', e); wipeChecked = false; }
+    }
     // photos et vidéos : copie au plus près du téléphone (très rapide à la 2e lecture)
     const mm = req.method === 'GET' && url.pathname.match(/^\/api\/media\/([a-f0-9]{32})$/);
     if (mm) {
@@ -1081,6 +1090,10 @@ export class Hub extends DurableObject {
   async maybePush(uid, data, urgent) {
     if (this.reachable(uid)) return;
     try { await pushTo(this.env, uid, { icon: '/icon-192.png', url: '/', ...data }, urgent); } catch {}
+  }
+  async wipeAll() {
+    this.sql.exec('DELETE FROM media_part'); this.sql.exec('DELETE FROM upload'); this.sql.exec('DELETE FROM media');
+    for (const ws of this.ctx.getWebSockets()) { try { ws.close(1000, 'reset'); } catch {} }
   }
   async dropOwner(owner) {
     for (const r of [...this.sql.exec('SELECT id FROM media WHERE owner = ?', owner)]) this.sql.exec('DELETE FROM media_part WHERE id = ?', r.id);
