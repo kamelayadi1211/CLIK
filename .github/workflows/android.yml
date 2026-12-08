@@ -28,12 +28,14 @@ jobs:
         run: |
           R=android/app/src/main/res
           rm -rf $R/mipmap-anydpi-v26
-          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
-            n=${d%%:*}; s=${d##*:}
-            for f in ic_launcher ic_launcher_round ic_launcher_foreground; do
-              convert ios-app/icon-android.png -resize ${s}x${s} $R/mipmap-$n/$f.png
-            done
-          done
+          pip install --quiet pillow
+          python3 - <<'PY'
+          from PIL import Image
+          im = Image.open('ios-app/icon-android.png').convert('RGB')
+          for n, s in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
+              for f in ['ic_launcher', 'ic_launcher_round', 'ic_launcher_foreground']:
+                  im.resize((s, s), Image.LANCZOS).save(f'android/app/src/main/res/mipmap-{n}/{f}.png')
+          PY
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>#' $M
           grep -n "uses-permission" $M
