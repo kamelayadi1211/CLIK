@@ -29,6 +29,8 @@ jobs:
         run: npx cap sync ios
       - name: Construire (sans signature)
         run: |
+          ls ios/App; cat ios/App/CapApp-SPM/Package.swift | head -30
+          xcodebuild -resolvePackageDependencies -project ios/App/App.xcodeproj -scheme App -derivedDataPath build
           xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
