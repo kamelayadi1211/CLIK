@@ -1,14 +1,11 @@
 {
-  "name": "clik",
-  "version": "1.0.0",
+  "name": "clik-ios",
   "private": true,
-  "description": "Clik : messages, appels audio et vidéo — version Cloudflare.",
-  "scripts": {
-    "dev": "wrangler d1 migrations apply clik --local && wrangler dev",
-    "db:init": "wrangler d1 migrations apply clik --remote",
-    "deploy": "wrangler deploy"
-  },
-  "devDependencies": {
-    "wrangler": "^4.0.0"
+  "version": "1.0.0",
+  "description": "Clik pour iPhone (Capacitor). L'app serveur est dans src/ et public/.",
+  "dependencies": {
+    "@capacitor/cli": "7.4.3",
+    "@capacitor/core": "7.4.3",
+    "@capacitor/ios": "7.4.3"
   }
 }

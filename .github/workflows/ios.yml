@@ -1,0 +1,43 @@
+name: iPhone app (.ipa)
+
+# Fabrique l'app iPhone sur un Mac gratuit de GitHub. Lance-le à la main :
+# onglet Actions > "iPhone app (.ipa)" > Run workflow. Le fichier Clik.ipa est ensuite à télécharger.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Installer Capacitor
+        run: npm install --no-audit --no-fund
+      - name: Créer le projet iOS
+        run: npx cap add ios
+      - name: Icône, droits caméra / micro / photos
+        run: |
+          cp ios-app/icon-1024.png ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png
+          P=ios/App/App/Info.plist
+          /usr/libexec/PlistBuddy -c "Add :NSCameraUsageDescription string Clik utilise la caméra pour les stories, les photos et les appels vidéo." $P
+          /usr/libexec/PlistBuddy -c "Add :NSMicrophoneUsageDescription string Clik utilise le micro pour les messages vocaux, les vidéos et les appels." $P
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string Clik te laisse choisir des photos et des vidéos à publier." $P
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Clik" $P
+      - name: Synchroniser
+        run: npx cap sync ios
+      - name: Construire (sans signature)
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Fabriquer Clik.ipa
+        run: |
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app out/Payload/Clik.app
+          (cd out && zip -qry Clik.ipa Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Clik-ipa
+          path: out/Clik.ipa

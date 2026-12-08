@@ -1,0 +1,15 @@
+{
+  "appId": "com.kmm.clik",
+  "appName": "Clik",
+  "webDir": "www",
+  "server": {
+    "url": "https://clik.kmm-f73.workers.dev",
+    "cleartext": false
+  },
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#ffffff",
+    "scrollEnabled": false,
+    "limitsNavigationsToAppBoundDomains": false
+  }
+}
