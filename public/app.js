@@ -2267,7 +2267,7 @@ function addReel() {
 window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
-const VERSION = '2026.12.08-2';
+const VERSION = '2026.12.08-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
