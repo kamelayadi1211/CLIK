@@ -5,6 +5,9 @@ name: iPhone app (.ipa)
 on:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -41,3 +44,9 @@ jobs:
         with:
           name: Clik-ipa
           path: out/Clik.ipa
+      - name: Publier dans Releases (téléchargement facile)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete iphone --yes --cleanup-tag || true
+          gh release create iphone out/Clik.ipa --title "Clik pour iPhone" --notes "Télécharge Clik.ipa puis envoie-le sur l'iPhone avec Sideloadly."
