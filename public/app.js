@@ -26,7 +26,7 @@ const pinnedChat = id => !!prefs.get(id)?.pinned;
 
 
 /* ---------- petits outils ---------- */
-const quality = () => { try { return localStorage.getItem('clik-quality') === 'normal' ? 'normal' : 'max'; } catch { return 'max'; } };
+const quality = () => { try { return localStorage.getItem('clik-quality') === 'max' ? 'max' : 'normal'; } catch { return 'normal'; } };
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {
@@ -1684,7 +1684,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$
 })();
 
 /* ================= VIDÉOS (préparation) ================= */
-const VIDEO_LIMIT = 25e6;   // en qualité normale, au-dessus on recompresse
+const VIDEO_LIMIT = 8e6;    // en qualité normale, au-dessus on recompresse
 function videoType(f) {
   const t = (f.type || '').split(';')[0];
   if (t.startsWith('video/')) return t;
@@ -2267,7 +2267,7 @@ function addReel() {
 window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
-const VERSION = '2026.12.08-1';
+const VERSION = '2026.12.08-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
