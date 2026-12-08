@@ -70,6 +70,7 @@ const ICONS = {
   eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   flip: '<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2"/><path d="M20 4v4h-4M4 20v-4h4"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 14 0M19 8v6M16 11h6"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
@@ -1480,6 +1481,7 @@ function renderSettings() {
     h('div', { class: 's-group' },
       sRow({ icon: 'download', color: TILE.blue, title: 'Installer sur l’iPhone', sub: 'Safari, bouton Partager, puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })),
     h('div', { class: 's-group' },
+      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
       sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } }),
       sRow({ icon: 'trash', color: TILE.red, title: 'Supprimer mon compte', danger: true, onclick: deleteAccountModal })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
@@ -2265,7 +2267,38 @@ function addReel() {
 window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepareVideo, quality, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType };
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
-if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+const VERSION = '2026.12.08-1';
+(function () {
+  const vv = window.visualViewport; if (!vv) return;
+  const fit = () => {
+    const open = vv.height < innerHeight - 90;
+    const s = document.body.style;
+    if (open) { s.top = vv.offsetTop + 'px'; s.height = vv.height + 'px'; s.bottom = 'auto'; scrollTo(0, 0); }
+    else { s.top = ''; s.height = ''; s.bottom = ''; }
+  };
+  vv.addEventListener('resize', fit); vv.addEventListener('scroll', fit);
+})();
+if ('serviceWorker' in navigator) {
+  addEventListener('load', () => navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+    reg.update().catch(() => {});
+  }).catch(() => {}));
+  // une nouvelle version vient d'être installée : on recharge une seule fois
+  let had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { try { if (sessionStorage.getItem('clik-reloaded') === VERSION) return; sessionStorage.setItem('clik-reloaded', VERSION); } catch {} location.reload(); } had = true; });
+}
+async function checkUpdate() {
+  try {
+    const txt = await (await fetch('/sw.js', { cache: 'no-store' })).text();
+    const remote = (txt.match(/VERSION = '([^']+)'/) || [])[1];
+    if (remote && remote !== VERSION) {
+      toast('Mise à jour en cours…');
+      const reg = await navigator.serviceWorker.getRegistration(); if (reg) await reg.update();
+      try { for (const k of await caches.keys()) await caches.delete(k); } catch {}
+      setTimeout(() => location.reload(), 600);
+    } else toast('Clik est à jour ✓');
+  } catch { toast('Réseau indisponible.'); }
+}
 setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.username); }, 4000);
 
 boot();

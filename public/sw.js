@@ -1,5 +1,6 @@
 /* Clik — service worker : l'application s'ouvre tout de suite, même avec un réseau lent */
-const CACHE = 'clik-shell-v6';
+const VERSION = '2026.12.08-1';
+const CACHE = 'clik-shell-' + VERSION;
 const SHELL = ['/', '/app.css', '/app.js', '/i18n-en.js', '/studio.js', '/icon.svg', '/icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); });
 self.addEventListener('activate', e => e.waitUntil(
@@ -7,11 +8,12 @@ self.addEventListener('activate', e => e.waitUntil(
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname === '/ws') return;
-  // on affiche tout de suite la version en mémoire, et on la met à jour en arrière-plan
+  // réseau d'abord (3 s max) : la nouvelle version arrive dès l'ouverture ; sinon la copie du téléphone
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = await c.match(r, { ignoreSearch: true });
-    const net = fetch(r).then(res => { if (res.ok) c.put(r, res.clone()); return res; }).catch(() => hit);
-    return hit || net;
+    const net = fetch(r, { cache: 'no-store' }).then(res => { if (res.ok) c.put(r, res.clone()); return res; });
+    if (!hit) return net.catch(() => Response.error());
+    return Promise.race([net, new Promise(ok => setTimeout(() => ok(hit), 3000))]).catch(() => hit);
   }));
 });
 
