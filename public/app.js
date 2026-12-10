@@ -71,6 +71,7 @@ const ICONS = {
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
   flip: '<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2"/><path d="M20 4v4h-4M4 20v-4h4"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/>',
+  grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   userplus: '<circle cx="10" cy="8" r="4"/><path d="M3 20a7 7 0 0 1 14 0M19 8v6M16 11h6"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
@@ -939,20 +940,22 @@ function emailModal(fresh) {
   const code = h('input', { placeholder: '123456', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6' });
   code.oninput = () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); };
   const fail = m => { status.textContent = m; status.hidden = false; };
-  const go = h('button', { class: 'btn-small grow primary', text: 'Envoyer le code' });
+  const go = h('button', { class: 'btn-small primary', text: 'Envoyer le code' });
   const later = h('button', { class: 'btn-small', text: fresh ? 'Plus tard' : 'Annuler', onclick: closeModal });
-  const step1 = h('div', {},
+  const step1 = h('div', { class: 'em-box' },
+    h('i', { class: 'em-ic' }, ic('shield', 30)),
     h('h3', { text: 'Protège ton compte' }),
-    h('p', { class: 'm-text', text: 'Ajoute ton e-mail pour ne jamais perdre l’accès à ton compte et pouvoir changer ton mot de passe si tu l’oublies. On t’envoie un code pour vérifier que c’est bien toi.' }),
+    h('p', { class: 'm-text', text: 'Avec ton e-mail, tu peux retrouver ton compte et changer ton mot de passe si tu l’oublies. On t’envoie un code pour vérifier que c’est bien toi.' }),
     h('label', { class: 'field' }, h('span', { text: 'Adresse e-mail' }), email), status,
-    h('div', { class: 'modal-actions' }, later, go));
-  const go2 = h('button', { class: 'btn-small grow primary', text: 'Vérifier' });
-  const step2 = (sentTo, note) => h('div', {},
+    go, later);
+  const go2 = h('button', { class: 'btn-small primary', text: 'Vérifier' });
+  const step2 = (sentTo, note) => h('div', { class: 'em-box' },
+    h('i', { class: 'em-ic' }, ic('mail', 30)),
     h('h3', { text: 'Entre le code' }),
     h('p', { class: 'm-text', text: `On a envoyé un code à ${sentTo}. Il est valable 10 minutes.` }),
     note ? h('p', { class: 'm-text', style: 'color:var(--blue)', text: note }) : null,
     h('label', { class: 'field' }, h('span', { text: 'Code à 6 chiffres' }), code), status,
-    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Changer d’e-mail', onclick: () => { status.hidden = true; openModal(step1); } }), go2));
+    go2, h('button', { class: 'btn-small', text: 'Changer d’e-mail', onclick: () => { status.hidden = true; openModal(step1); } }));
   go.onclick = async () => {
     status.hidden = true; go.disabled = true;
     try {
@@ -1033,13 +1036,18 @@ function renderProfile(p, posts) {
   if (!p.isMe && p.isFollowing && p.followsYou) rel.push(h('span', { class: 'pill blue', text: EN ? 'Friends' : 'Amis' }));
   else if (!p.isMe && p.followsYou) rel.push(h('span', { class: 'pill', text: 'Te suit' }));
   if (p.private) rel.push(h('span', { class: 'pill', text: '🔒 Privé' }));
-  const hero = h('div', { class: 'p-hero' }, avatar(p, 96, !p.isMe),
-    h('div', { style: 'min-width:0' }, h('h1', { class: 'p-name', text: p.name }), h('div', { class: 'p-user' }, h('span', { class: 'mono', text: '@' + p.username }), ...rel)));
-  const counts = h('div', { class: 'counts' },
-    h('div', {}, h('b', { text: p.posts }), h('span', { text: EN ? (p.posts === 1 ? 'Post' : 'Posts') : (p.posts > 1 ? 'Publications' : 'Publication') })),
-    h('button', { onclick: () => showFollows(p, 'followers') }, h('b', { text: p.followers }), h('span', { text: EN ? (p.followers === 1 ? 'Follower' : 'Followers') : (p.followers > 1 ? 'Abonnés' : 'Abonné') })),
-    h('button', { onclick: () => showFollows(p, 'following') }, h('b', { text: p.following }), h('span', { text: 'Abonnements' })));
-  const actions = h('div', { class: 'p-actions' });
+  const statBtn = (n, label, fn) => h(fn ? 'button' : 'div', fn ? { class: 'pf-stat', onclick: fn } : { class: 'pf-stat' }, h('b', { text: n }), h('span', { text: label }));
+  const top = h('div', { class: 'pf-top' }, avatar(p, 80, !p.isMe),
+    h('div', { class: 'pf-stats' },
+      statBtn(p.posts, EN ? (p.posts === 1 ? 'Post' : 'Posts') : (p.posts > 1 ? 'Publications' : 'Publication')),
+      statBtn(p.followers, EN ? (p.followers === 1 ? 'Follower' : 'Followers') : (p.followers > 1 ? 'Abonnés' : 'Abonné'), () => showFollows(p, 'followers')),
+      statBtn(p.following, 'Abonnements', () => showFollows(p, 'following'))));
+  const ident = h('div', { class: 'pf-id' },
+    h('h1', { class: 'pf-name', text: p.name }),
+    h('div', { class: 'pf-user' }, h('span', { text: '@' + p.username }), ...rel),
+    p.bio ? h('p', { class: 'pf-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'pf-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
+    statusChip(p));
+  const actions = h('div', { class: 'pf-actions' });
   if (p.isMe) {
     actions.append(h('button', { class: 'btn-small primary grow', text: 'Modifier le profil', onclick: () => editProfile(p) }),
       h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => openStudio('post') }));
@@ -1057,12 +1065,11 @@ function renderProfile(p, posts) {
     ? h('div', { class: 'posts' }, posts.map((po, i) => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, posts, i) }, thumb(po), po.pinned ? h('span', { class: 'pin-badge' }, ic('pin', 13)) : null)))
     : h('div', { class: 'posts-empty', text: p.isMe ? 'Pas encore de publication. Partage ta première photo.' : 'Aucune publication.' });
   pane.replaceChildren(profileBar(p.isMe ? 'Profil' : '@' + p.username, p.isMe),
-    h('div', { class: 'p-wrap' }, hero,
-      p.bio ? h('p', { class: 'p-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'p-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
-      statusChip(p), counts, actions,
-      (p.isMe && !me.email) ? h('button', { class: 'p-secure', onclick: () => emailModal(false) }, h('b', { text: 'Protège ton compte' }), h('span', { text: 'Ajoute ton e-mail pour ne jamais perdre l’accès.' })) : null,
+    h('div', { class: 'p-wrap pf' }, top, ident, actions,
+      (p.isMe && !me.email) ? h('button', { class: 'pf-secure', onclick: () => emailModal(false) },
+        h('i', {}, ic('shield', 22)), h('div', {}, h('b', { text: 'Protège ton compte' }), h('span', { text: 'Ajoute ton e-mail pour retrouver ton accès.' })), h('em', { text: 'Ajouter' })) : null,
       p.blocked ? h('p', { class: 'p-note', text: 'Tu as bloqué cette personne. Elle ne peut plus t’écrire ni t’appeler.' }) : null,
-      h('div', { class: 'p-sec' }, h('span', { text: 'Publications' })), grid));
+      h('div', { class: 'pf-tabs' }, h('span', { 'aria-label': 'Publications' }, ic('grid', 22))), grid));
 }
 let statusAudio = null;
 function statusChip(p) {
@@ -2326,7 +2333,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.08-6';
+const VERSION = '2026.12.10-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
