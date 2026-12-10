@@ -1487,7 +1487,7 @@ function renderSettings() {
     h('div', { class: 's-group' },
       sRow({ icon: 'download', color: TILE.blue, title: 'Installer sur l’iPhone', sub: 'Safari, bouton Partager, puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })),
     h('div', { class: 's-group' },
-      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.0.1 · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
       sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } }),
       sRow({ icon: 'trash', color: TILE.red, title: 'Supprimer mon compte', danger: true, onclick: deleteAccountModal })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
@@ -2332,7 +2332,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-4';
+const VERSION = '2026.12.10-5';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
