@@ -1095,7 +1095,7 @@ button.pf-stat:active{opacity:.6}
 .em-box .btn-small:not(.primary){background:none;border:0;color:var(--muted);height:40px}
 .em-ic{align-self:center;width:64px;height:64px;border-radius:20px;display:grid;place-items:center;background:color-mix(in srgb,var(--blue) 14%,transparent);color:var(--blue);margin-bottom:2px}
 .em-ic svg{fill:none;stroke:currentColor;stroke-width:1.7}
-.em-box input[autocomplete="one-time-code"]{text-align:center;font:600 28px var(--f-mono,ui-monospace,monospace);letter-spacing:.4em;padding-left:.4em}
+.em-box input.otp{text-align:center;font:600 28px var(--f-mono,ui-monospace,monospace);letter-spacing:.4em;padding-left:.4em}
 @media (max-width:820px){
   .modal:has(.em-box){place-items:end center;padding:0}
   .modal:has(.em-box) .modal-card{width:100%;border-radius:26px 26px 0 0;padding:26px 20px calc(22px + env(safe-area-inset-bottom));animation:sheet .32s var(--ease)}
@@ -1123,3 +1123,9 @@ button.pf-stat:active{opacity:.6}
 .reel video{max-width:none;background:#000;object-fit:cover}
 @media (min-width:821px){.reel video{max-width:480px}}
 .pw-mask{-webkit-text-security:disc;text-security:disc}
+
+/* ===== V16 : tous les champs identiques ===== */
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]),textarea{-webkit-appearance:none;appearance:none;font-size:16px;border-radius:14px;caret-color:var(--blue)}
+.modal input,.modal textarea,.field input{min-height:48px;background:var(--surface);border:1px solid transparent;box-shadow:0 0 0 1px var(--line);padding:0 14px;outline:0;width:100%;box-sizing:border-box}
+.modal textarea{padding:12px 14px;min-height:96px}
+.modal input:focus,.modal textarea:focus,.field input:focus{box-shadow:0 0 0 2px var(--blue);background:var(--surface)}

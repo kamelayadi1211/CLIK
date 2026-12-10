@@ -937,7 +937,7 @@ function emailModal(fresh) {
   if (me.email) return;
   const status = h('p', { class: 'form-error', hidden: true });
   const email = h('input', { type: 'text', name: 'clik-mail-x', placeholder: 'toi@mail.com', autocomplete: 'off', inputmode: 'email', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', value: me.pendingEmail || '' });
-  const code = h('input', { type: 'text', name: 'clik-code-x', placeholder: '123456', inputmode: 'numeric', autocomplete: 'off', autocorrect: 'off', maxlength: '6' });
+  const code = h('input', { type: 'text', name: 'clik-code-x', class: 'otp', placeholder: '123456', inputmode: 'numeric', autocomplete: 'off', autocorrect: 'off', maxlength: '6' });
   code.oninput = () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); };
   const fail = m => { status.textContent = m; status.hidden = false; };
   const go = h('button', { class: 'btn-small primary', text: 'Envoyer le code' });
@@ -2331,7 +2331,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-6';
+const VERSION = '2026.12.10-7';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
