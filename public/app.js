@@ -1104,7 +1104,7 @@ function statusModal(p, st) {
       const term = q.value.trim(); if (!term) return res.replaceChildren();
       res.replaceChildren(h('p', { class: 'hint-box', text: 'Recherche…' }));
       try {
-        const r = await (await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=10&country=FR`)).json();
+        const r = await api('/api/music?q=' + encodeURIComponent(term));
         res.replaceChildren(...(r.results.length ? r.results.filter(x => x.previewUrl).map(x => h('button', { class: 's-row link', onclick: () => { music = { title: x.trackName, artist: x.artistName, url: x.previewUrl, art: x.artworkUrl60 || '' }; paintChosen(); res.replaceChildren(); q.value = ''; if (prev) prev.pause(); } },
           h('img', { src: x.artworkUrl60, alt: '', style: 'width:40px;height:40px;border-radius:8px' }), h('div', { class: 'grow' }, h('b', { text: x.trackName }), h('small', { text: x.artistName })))) : [h('p', { class: 'hint-box', text: 'Rien trouvé.' })]));
       } catch { res.replaceChildren(h('p', { class: 'hint-box', text: 'Recherche indisponible pour l’instant.' })); }
@@ -2332,7 +2332,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-3';
+const VERSION = '2026.12.10-4';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

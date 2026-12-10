@@ -406,8 +406,7 @@ function open({ kind, onDone }) {
         if (!q) { res.replaceChildren(); return; }
         res.replaceChildren(h('p', { style: 'color:var(--muted)', text: 'Recherche…' }));
         try {
-          const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15&country=FR`);
-          const data = await r.json(); if (my !== seq) return;
+          const data = await window.Clik.api('/api/music?q=' + encodeURIComponent(q)); if (my !== seq) return;
           const list = (data.results || []).filter(x => x.previewUrl);
           res.replaceChildren(...(list.length ? list.map(x => {
             const art = (x.artworkUrl100 || '').replace('100x100', '200x200');

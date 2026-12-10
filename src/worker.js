@@ -322,6 +322,16 @@ async function api(req, env, url) {
 
   if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, status: statusOf(me), activity: (await db.prepare('SELECT COUNT(*) AS n FROM activity a WHERE a.user_id = ?1 AND a.created > (SELECT activity_seen FROM users WHERE id = ?1)').bind(me.id).first()).n });
 
+  if (path === '/api/music') {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
+    if (!q) return json({ results: [] });
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15`, { cf: { cacheTtl: 3600, cacheEverything: true } });
+      const d = await r.json();
+      return json({ results: (d.results || []).filter(x => x.previewUrl).map(x => ({ trackName: x.trackName, artistName: x.artistName, previewUrl: x.previewUrl, artworkUrl60: x.artworkUrl60, artworkUrl100: x.artworkUrl100 })) });
+    } catch { return json({ error: 'unavailable' }, 502); }
+  }
+
   if (path === '/api/config') {
     const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
     if (env.TURN_URL) iceServers.push({ urls: env.TURN_URL.split(',').map(s => s.trim()), username: env.TURN_USERNAME, credential: env.TURN_PASSWORD });
