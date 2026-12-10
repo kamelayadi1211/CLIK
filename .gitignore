@@ -5,3 +5,9 @@ ios/
 out/
 build/
 android/
+
+mobile/ios/
+mobile/android/
+mobile/out/
+mobile/build/
+mobile/node_modules/

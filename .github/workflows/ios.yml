@@ -10,6 +10,9 @@ permissions:
 
 jobs:
   build:
+    defaults:
+      run:
+        working-directory: mobile
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +46,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Clik-ipa
-          path: out/Clik.ipa
+          path: mobile/out/Clik.ipa
       - name: Publier dans Releases (téléchargement facile)
         env:
           GH_TOKEN: ${{ github.token }}
