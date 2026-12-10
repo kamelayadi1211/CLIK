@@ -1115,3 +1115,10 @@ button.pf-stat:active{opacity:.6}
   .app[data-tab="me"],.app[data-tab="settings"],.app[data-tab="reels"]{grid-template-columns:84px minmax(0,1fr)}
   .app[data-tab="me"] .main,.app[data-tab="settings"] .main,.app[data-tab="reels"] .main{grid-column:2}
 }
+
+/* ===== V15 : reels plein écran ===== */
+.app[data-tab="reels"]{background:#000}
+.app[data-tab="reels"] .main,.pane-reels{background:#000}
+.reel{background:#000}
+.reel video{max-width:none;background:#000;object-fit:cover}
+@media (min-width:821px){.reel video{max-width:480px}}

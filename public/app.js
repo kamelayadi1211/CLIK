@@ -296,6 +296,7 @@ function setTab(t) {
   const was = tab; prevTab = was;
   tab = t;
   app().dataset.tab = t;
+  try { document.querySelectorAll('meta[name=theme-color]').forEach(m => { if (!m.dataset.o) m.dataset.o = m.content; m.content = t === 'reels' ? '#000000' : m.dataset.o; }); } catch {}
   document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === (t === 'settings' ? 'me' : t))));
   $('search').value = ''; selId = null;
   if (t !== 'messages') $('stories').hidden = true;
@@ -936,8 +937,8 @@ function confirmModal(title, msg, label, danger) {
 function emailModal(fresh) {
   if (me.email) return;
   const status = h('p', { class: 'form-error', hidden: true });
-  const email = h('input', { type: 'email', placeholder: 'toi@mail.com', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: 'false', value: me.pendingEmail || '' });
-  const code = h('input', { placeholder: '123456', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6' });
+  const email = h('input', { type: 'text', name: 'clik-mail-x', placeholder: 'toi@mail.com', autocomplete: 'off', inputmode: 'email', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', value: me.pendingEmail || '' });
+  const code = h('input', { type: 'text', name: 'clik-code-x', placeholder: '123456', inputmode: 'numeric', autocomplete: 'off', autocorrect: 'off', maxlength: '6' });
   code.oninput = () => { code.value = code.value.replace(/\D/g, '').slice(0, 6); };
   const fail = m => { status.textContent = m; status.hidden = false; };
   const go = h('button', { class: 'btn-small primary', text: 'Envoyer le code' });
@@ -1057,8 +1058,6 @@ function renderProfile(p, posts) {
     actions.append(
       h('button', { class: 'btn-small grow ' + ((p.isFollowing || p.requested) ? '' : 'blue'), text: p.isFollowing ? 'Abonné' : p.requested ? 'Demande envoyée' : (p.followsYou ? 'Suivre en retour' : 'Suivre'), onclick: () => toggleFollow(p) }),
       h('button', { class: 'btn-small grow primary', text: 'Message', onclick: () => openChat(p.id, p) }),
-      h('button', { class: 'icon-btn', 'aria-label': 'Appel audio', onclick: () => startCall('audio', p) }, ic('phone')),
-      h('button', { class: 'icon-btn', 'aria-label': 'Appel vidéo', onclick: () => startCall('video', p) }, ic('video')),
       h('button', { class: 'icon-btn', 'aria-label': 'Bloquer', title: 'Bloquer', onclick: () => blockUser(p) }, ic('block')));
   }
   const grid = p.locked ? h('div', { class: 'p-locked' }, h('b', { text: 'Ce compte est privé' }), h('span', { text: 'Abonne-toi pour voir ses publications.' })) : posts.length
@@ -2333,7 +2332,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-2';
+const VERSION = '2026.12.10-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
@@ -2369,3 +2368,5 @@ setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.user
 
 boot();
 })();
+
+;(function () { try { const K = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Keyboard; if (K && K.setAccessoryBarVisible) K.setAccessoryBarVisible({ isVisible: false }); } catch {} })();
