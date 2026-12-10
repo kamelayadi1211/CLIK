@@ -186,7 +186,6 @@ function setMode(m) {
   $('pw-hint').hidden = !(sign || reset);
   $('forgot-link').hidden = !log;
   $('auth-back').hidden = !(forgot || reset);
-  $('in-password').autocomplete = (sign || reset) ? 'new-password' : 'current-password';
   $('auth-submit').firstElementChild.textContent = t[2];
   $('auth-error').hidden = true; $('auth-info').hidden = true;
   document.querySelectorAll('.auth-form input').forEach(i => i.removeAttribute('aria-invalid'));
@@ -196,8 +195,8 @@ document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => se
 $('forgot-link').onclick = () => setMode('forgot');
 $('auth-back').onclick = () => setMode('login');
 $('pw-toggle').onclick = () => {
-  const i = $('in-password'), show = i.type === 'password';
-  i.type = show ? 'text' : 'password';
+  const i = $('in-password'), show = i.classList.contains('pw-mask');
+  i.classList.toggle('pw-mask', !show);
   $('pw-toggle').textContent = show ? 'Cacher' : 'Voir';
 };
 $('in-code').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
@@ -1351,7 +1350,7 @@ function permissionsPage(first) {
 
 /* ================= SÉCURITÉ, CONFIDENTIALITÉ ================= */
 function passwordModal() {
-  const cur = h('input', { type: 'password', autocomplete: 'current-password' }), nw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: '8 caractères minimum' });
+  const cur = h('input', { type: 'text', class: 'pw-mask', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' }), nw = h('input', { type: 'text', class: 'pw-mask', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: '8 caractères minimum' });
   const err = h('p', { class: 'form-error', hidden: true }), go = h('button', { class: 'btn-small primary', text: 'Changer' });
   go.onclick = async () => {
     err.hidden = true; go.disabled = true;
@@ -1362,7 +1361,7 @@ function passwordModal() {
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), go));
 }
 function deleteAccountModal() {
-  const pw = h('input', { type: 'password', autocomplete: 'current-password' });
+  const pw = h('input', { type: 'text', class: 'pw-mask', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' });
   const err = h('p', { class: 'form-error', hidden: true }), go = h('button', { class: 'btn-small danger', text: 'Supprimer pour toujours' });
   go.onclick = async () => {
     err.hidden = true; go.disabled = true;
@@ -2332,7 +2331,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-5';
+const VERSION = '2026.12.10-6';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

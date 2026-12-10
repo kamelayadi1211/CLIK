@@ -1122,3 +1122,4 @@ button.pf-stat:active{opacity:.6}
 .reel{background:#000}
 .reel video{max-width:none;background:#000;object-fit:cover}
 @media (min-width:821px){.reel video{max-width:480px}}
+.pw-mask{-webkit-text-security:disc;text-security:disc}

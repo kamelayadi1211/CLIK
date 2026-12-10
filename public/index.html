@@ -63,20 +63,20 @@ window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():nu
     <form id="auth-form" class="auth-form" novalidate>
       <label class="field" id="f-name" hidden>
         <span>Nom</span>
-        <input id="in-name" name="name" autocomplete="name" maxlength="40" placeholder="Ton nom">
+        <input id="in-name" name="clik-n" autocomplete="off" maxlength="40" placeholder="Ton nom">
       </label>
       <label class="field" id="f-user">
         <span id="user-label">Pseudo</span>
-        <input id="in-username" name="username" autocomplete="username" maxlength="60" placeholder="ton_pseudo" autocapitalize="none" spellcheck="false">
+        <input id="in-username" name="clik-u" autocomplete="off" autocorrect="off" maxlength="60" placeholder="ton_pseudo" autocapitalize="none" spellcheck="false">
       </label>
       <label class="field" id="f-code" hidden>
         <span>Code reçu par e-mail</span>
-        <input id="in-code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456">
+        <input id="in-code" name="clik-c" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="123456">
       </label>
       <label class="field" id="f-pass">
         <span id="pass-label">Mot de passe</span>
         <div class="pw">
-          <input id="in-password" name="password" type="password" autocomplete="current-password" placeholder="Mot de passe">
+          <input id="in-password" name="clik-pw" class="pw-mask" type="text" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Mot de passe">
           <button type="button" class="pw-toggle" id="pw-toggle" aria-label="Afficher le mot de passe">Voir</button>
         </div>
         <small class="hint" id="pw-hint" hidden>8 caractères minimum</small>
