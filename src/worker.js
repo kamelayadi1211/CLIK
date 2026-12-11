@@ -206,7 +206,10 @@ async function sendMail(env, to, subject, text) {
       headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
       body: JSON.stringify({ from: env.MAIL_FROM || 'Clik <onboarding@resend.dev>', to: [to], subject, text, html })
     });
-    return { ok: r.ok };
+    if (r.ok) return { ok: true };
+    const d = await r.json().catch(() => ({}));
+    console.error('resend', r.status, JSON.stringify(d));
+    return { ok: false, status: r.status, reason: String(d.message || '').slice(0, 200) };
   } catch { return { ok: false }; }
 }
 // crée un code à 6 chiffres (1 par minute max), l'envoie, renvoie { error } ou { ok }
@@ -225,7 +228,11 @@ async function issueCode(env, user, email, purpose) {
   const m = await sendMail(env, email, subject, text);
   if (!m.ok) {
     if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
-    return { error: m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik.' : 'Impossible d’envoyer l’e-mail pour le moment.', status: 503 };
+    const msg = m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).'
+      : m.status === 401 || m.status === 403 && /api key/i.test(m.reason || '') ? 'La clé Resend est refusée. Vérifie la clé dans Cloudflare.'
+      : /only send testing emails|verify a domain|own email/i.test(m.reason || '') ? 'Resend n’envoie qu’à l’adresse de son propriétaire tant qu’aucun domaine n’est vérifié. Utilise l’e-mail de ton compte Resend, ou vérifie un domaine.'
+      : 'Impossible d’envoyer l’e-mail pour le moment.' + (m.reason ? ' (' + m.reason + ')' : '');
+    return { error: msg, status: 503 };
   }
   return env.MAIL_DEBUG === '1' ? { ok: true, debugCode: code } : { ok: true };
 }
