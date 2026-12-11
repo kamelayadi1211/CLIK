@@ -1148,3 +1148,21 @@ html.kb .modal .modal-card{max-height:100%;overflow:auto;border-radius:22px!impo
 .consent a{color:var(--blue);font-size:13px;text-decoration:underline}
 .consent-act{display:flex;gap:10px;justify-content:flex-end}
 .consent-act button{min-height:44px;padding:0 16px}
+
+/* ===== V18 : transitions entre pages ===== */
+.swipe-cam{position:fixed;inset:0;z-index:1;background:linear-gradient(135deg,#14151a,#2a2f55);color:#fff;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:10px;padding-left:34px;opacity:0;pointer-events:none}
+.swipe-cam i{display:grid;place-items:center;width:64px;height:64px;border-radius:50%;background:rgba(255,255,255,.14);transform-origin:left center}
+.swipe-cam svg{width:30px;height:30px;stroke:#fff;fill:none;stroke-width:2}
+.swipe-cam b{font-size:15px;letter-spacing:.02em}
+.app{position:relative;z-index:2}
+@keyframes view-in{from{transform:translateX(34px);opacity:.0}to{transform:none;opacity:1}}
+@keyframes view-back{from{transform:translateX(-30px);opacity:.0}to{transform:none;opacity:1}}
+@keyframes studio-in{from{transform:translateX(-40%);opacity:0}to{transform:none;opacity:1}}
+@media (max-width:820px){
+  .app[data-view="detail"] .main{animation:view-in .26s cubic-bezier(.2,.8,.2,1)}
+  .app[data-view="list"] .side{animation:view-back .26s cubic-bezier(.2,.8,.2,1)}
+  .app.noanim .main,.app.noanim .side{animation:none!important}
+}
+.pg.out{transform:translateX(100%);opacity:.6;transition:transform .26s cubic-bezier(.4,0,1,1),opacity .26s}
+.studio{animation:studio-in .28s cubic-bezier(.2,.8,.2,1)}
+@media (prefers-reduced-motion:reduce){.app .main,.app .side,.studio,.pg{animation:none!important}}
