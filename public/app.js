@@ -1499,9 +1499,9 @@ function renderSettings() {
       sRow({ icon: 'trash', color: TILE.red, title: 'Demander la suppression de mes données', sub: 'Supprime ton compte et tout ce qui s’y rattache', danger: true, onclick: deleteAccountModal }),
       ...(window.__admin ? [sRow({ icon: 'shield', color: TILE.purple, title: 'Espace staff', sub: 'Comptes, contenus, statistiques', onclick: () => { location.href = '/admin.html'; } })] : [])),
     h('div', { class: 's-group' },
-      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.0.1 · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.0.1 beta · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
       sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } })),
-    h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
+    h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik beta · messages, appels audio et vidéo' }));
   pane.replaceChildren(content);
 }
 const openLegal = sec => { location.href = '/legal.html#' + sec; };
@@ -2396,7 +2396,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.11-2';
+const VERSION = '2026.12.11-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

@@ -1166,3 +1166,4 @@ html.kb .modal .modal-card{max-height:100%;overflow:auto;border-radius:22px!impo
 .pg.out{transform:translateX(100%);opacity:.6;transition:transform .26s cubic-bezier(.4,0,1,1),opacity .26s}
 .studio{animation:studio-in .28s cubic-bezier(.2,.8,.2,1)}
 @media (prefers-reduced-motion:reduce){.app .main,.app .side,.studio,.pg{animation:none!important}}
+.beta-tag{display:inline-block;margin-left:8px;padding:3px 9px;border-radius:99px;font:700 11px/1 var(--f-body);letter-spacing:.12em;color:#fff;background:#3a49e0;vertical-align:middle}
