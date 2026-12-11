@@ -53,8 +53,8 @@ async function userFromRequest(env, req) {
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
-  if (!r) return null;
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  if (!r || r.suspended) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
     return null;
@@ -90,6 +90,21 @@ function throttled(ip) {
   a.n++; attempts.set(ip, a);
   return a.n > 20;
 }
+
+const buckets = new Map();
+function rate(key, max, ms) {                       // anti-spam : max actions par fenêtre de temps (mémoire de l'instance)
+  const t = now(), b = buckets.get(key);
+  if (!b || t - b.t > ms) { if (buckets.size > 5000) buckets.clear(); buckets.set(key, { n: 1, t }); return false; }
+  b.n++; return b.n > max;
+}
+const TOO_FAST = () => err('Doucement ! Tu fais ça trop vite. Réessaie dans un instant.', 429);
+async function limitDb(env, key, max, sec) {        // limite partagée (base de données) : inscriptions
+  const t = now(), r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first();
+  if (!r || t - r.t > sec * 1000) { await env.DB.prepare('INSERT OR REPLACE INTO rl(k, n, t) VALUES (?,?,?)').bind(key, 1, t).run(); return false; }
+  await env.DB.prepare('UPDATE rl SET n = n + 1 WHERE k = ?').bind(key).run();
+  return r.n + 1 > max;
+}
+const isAdmin = (env, me) => !!me && (me.is_admin === 1 || String(env.ADMINS || '').toLowerCase().split(',').map(x => x.trim()).includes(me.username));
 
 // envoi d'un fichier par blocs (sans le charger en entier), avec « Range » pour la lecture vidéo/audio
 async function serveMedia(req, env, id) {
@@ -224,6 +239,28 @@ async function checkCode(env, userId, purpose, code) {
   return row;
 }
 
+async function eraseUser(env, id) {
+  const db = env.DB;
+    await hub(env).dropOwner(id);
+    await db.batch([
+      db.prepare("DELETE FROM comments WHERE (kind = 'post' AND target IN (SELECT id FROM posts WHERE user_id = ?1)) OR (kind = 'reel' AND target IN (SELECT id FROM reels WHERE user_id = ?1)) OR user_id = ?1").bind(id),
+      db.prepare('DELETE FROM reel_likes WHERE user_id = ?1 OR reel_id IN (SELECT id FROM reels WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM story_likes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM post_likes WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
+      db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
+      db.prepare('DELETE FROM follows WHERE follower = ?1 OR followee = ?1').bind(id),
+      db.prepare('DELETE FROM blocks WHERE blocker = ?1 OR blocked = ?1').bind(id),
+      db.prepare('DELETE FROM close_friends WHERE owner = ?1 OR friend = ?1').bind(id),
+      db.prepare('DELETE FROM chat_prefs WHERE user_id = ?1 OR peer_id = ?1').bind(id),
+      db.prepare('DELETE FROM activity WHERE user_id = ?1 OR from_id = ?1').bind(id),
+      db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(id), db.prepare('DELETE FROM codes WHERE user_id = ?').bind(id),
+      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id), db.prepare('DELETE FROM users WHERE id = ?').bind(id),
+    ]);
+  sessionCache.clear();
+}
+
 /* ---------- API ---------- */
 async function api(req, env, url) {
   const path = url.pathname;
@@ -233,16 +270,23 @@ async function api(req, env, url) {
 
   if (path === '/api/signup' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    if (body.website) return json({ error: 'Inscription refusée.' }, 400);                 // piège à robots (champ caché rempli)
+    if (await limitDb(env, 'su:' + ip, 5, 3600)) return err('Trop d’inscriptions depuis ce réseau. Réessaie plus tard.', 429);
     const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
     const name = String(body.name || '').trim().slice(0, 40);
     const password = String(body.password || '');
+    const year = Number(body.birthYear), thisYear = new Date().getUTCFullYear();
     if (!USERNAME_RE.test(username)) return err('Pseudo : 3 à 20 caractères, lettres, chiffres, point ou tiret bas.', 400, { field: 'username' });
     if (!name) return err('Ajoute ton nom.', 400, { field: 'name' });
     if (password.length < 8) return err('Mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    if (!Number.isInteger(year) || year < thisYear - 110 || year > thisYear) return err('Indique ton année de naissance.', 400, { field: 'birth' });
+    if (thisYear - year < 13) return err('Clik est réservé aux personnes de 13 ans et plus.', 403, { field: 'birth' });
+    if (thisYear - year < 16 && body.parental !== true) return err('Avant 16 ans, un parent ou tuteur doit être d’accord. Coche la case.', 400, { field: 'parental' });
+    if (body.consent !== true) return err('Tu dois accepter les Conditions et la Politique de confidentialité.', 400, { field: 'consent' });
     if (await env.DB.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first()) return err('Ce pseudo est déjà pris.', 409, { field: 'username' });
     const pass = await hub(env).hash(password);
-    const user = await env.DB.prepare(`INSERT INTO users(username, name, pass, created) VALUES (?,?,?,?) RETURNING ${USER_COLS}`)
-      .bind(username, name, pass, now()).first();
+    const user = await env.DB.prepare(`INSERT INTO users(username, name, pass, created, birth_year, consent_at) VALUES (?,?,?,?,?,?) RETURNING ${USER_COLS}`)
+      .bind(username, name, pass, now(), year, now()).first();
     return json({ user: publicUser(user) }, 200, { 'set-cookie': await sessionCookie(env, req, user.id) });
   }
 
@@ -251,6 +295,7 @@ async function api(req, env, url) {
     const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
     if (!u || !(await hub(env).verify(String(body.password || ''), u.pass))) return err('Pseudo ou mot de passe incorrect.', 401);
+    if (u.suspended) return err('Ce compte est suspendu.', 403);
     return json({ user: publicUser(u) }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
   }
 
@@ -320,7 +365,7 @@ async function api(req, env, url) {
     return json({ ok: true, email: row.email });
   }
 
-  if (path === '/api/me') return json({ user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, status: statusOf(me), activity: (await db.prepare('SELECT COUNT(*) AS n FROM activity a WHERE a.user_id = ?1 AND a.created > (SELECT activity_seen FROM users WHERE id = ?1)').bind(me.id).first()).n });
+  if (path === '/api/me') return json({ admin: isAdmin(env, me), user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, status: statusOf(me), activity: (await db.prepare('SELECT COUNT(*) AS n FROM activity a WHERE a.user_id = ?1 AND a.created > (SELECT activity_seen FROM users WHERE id = ?1)').bind(me.id).first()).n });
 
   if (path === '/api/music') {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
@@ -333,7 +378,7 @@ async function api(req, env, url) {
   }
 
   if (path === '/api/config') {
-    const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+    const iceServers = [{ urls: ['stun:stun.cloudflare.com:3478'] }];
     if (env.TURN_URL) iceServers.push({ urls: env.TURN_URL.split(',').map(s => s.trim()), username: env.TURN_USERNAME, credential: env.TURN_PASSWORD });
     return json({ iceServers });
   }
@@ -431,6 +476,7 @@ async function api(req, env, url) {
 
   /* ----- abonnements ----- */
   if (path === '/api/follow' && req.method === 'POST') {
+    if (rate('fo:' + me.id, 60, 3600000)) return TOO_FAST();
     const id = Number(body.id);
     if (!id || id === me.id || !(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first())) return err('Utilisateur introuvable.', 404);
     if (await isBlocked(env, me.id, id)) return err('Impossible de s’abonner à ce profil.', 403);
@@ -563,26 +609,81 @@ async function api(req, env, url) {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const u = await db.prepare('SELECT pass FROM users WHERE id = ?').bind(me.id).first();
     if (!(await hub(env).verify(String(body.password || ''), u.pass))) return err('Mot de passe incorrect.', 400, { field: 'password' });
-    const id = me.id;
-    await hub(env).dropOwner(id);
-    await db.batch([
-      db.prepare("DELETE FROM comments WHERE (kind = 'post' AND target IN (SELECT id FROM posts WHERE user_id = ?1)) OR (kind = 'reel' AND target IN (SELECT id FROM reels WHERE user_id = ?1)) OR user_id = ?1").bind(id),
-      db.prepare('DELETE FROM reel_likes WHERE user_id = ?1 OR reel_id IN (SELECT id FROM reels WHERE user_id = ?1)').bind(id),
-      db.prepare('DELETE FROM story_likes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
-      db.prepare('DELETE FROM post_likes WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
-      db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
-      db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
-      db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
-      db.prepare('DELETE FROM follows WHERE follower = ?1 OR followee = ?1').bind(id),
-      db.prepare('DELETE FROM blocks WHERE blocker = ?1 OR blocked = ?1').bind(id),
-      db.prepare('DELETE FROM close_friends WHERE owner = ?1 OR friend = ?1').bind(id),
-      db.prepare('DELETE FROM chat_prefs WHERE user_id = ?1 OR peer_id = ?1').bind(id),
-      db.prepare('DELETE FROM activity WHERE user_id = ?1 OR from_id = ?1').bind(id),
-      db.prepare('DELETE FROM push_subs WHERE user_id = ?').bind(id), db.prepare('DELETE FROM codes WHERE user_id = ?').bind(id),
-      db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id), db.prepare('DELETE FROM users WHERE id = ?').bind(id),
-    ]);
-    sessionCache.clear();
+    await eraseUser(env, me.id);
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
+  }
+
+  /* ----- mes données (export) ----- */
+  if (path === '/api/me/export') {
+    if (rate('ex:' + me.id, 5, 3600000)) return TOO_FAST();
+    const id = me.id, all = async (q, ...b) => (await db.prepare(q).bind(...b).all()).results;
+    const u = await db.prepare('SELECT id, username, name, bio, avatar, email, email_ok, private, created, birth_year, consent_at FROM users WHERE id = ?').bind(id).first();
+    const data = {
+      exported_at: new Date().toISOString(), service: 'Clik', profile: u,
+      posts: await all('SELECT * FROM posts WHERE user_id = ?', id),
+      reels: await all('SELECT * FROM reels WHERE user_id = ?', id),
+      stories: await all('SELECT * FROM stories WHERE user_id = ?', id),
+      comments: await all('SELECT * FROM comments WHERE user_id = ?', id),
+      messages: await all('SELECT m.id, s.username AS from_user, r.username AS to_user, m.kind, m.body, m.created FROM messages m JOIN users s ON s.id = m.sender JOIN users r ON r.id = m.recipient WHERE m.sender = ?1 OR m.recipient = ?1 ORDER BY m.id', id),
+      following: await all('SELECT u.username FROM follows f JOIN users u ON u.id = f.followee WHERE f.follower = ?', id),
+      followers: await all('SELECT u.username FROM follows f JOIN users u ON u.id = f.follower WHERE f.followee = ?', id),
+      blocked: await all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked WHERE b.blocker = ?', id),
+      devices_notifications: (await db.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(id).first()).n,
+    };
+    return new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="clik-mes-donnees.json"', 'cache-control': 'no-store' } });
+  }
+
+  /* ----- espace staff ----- */
+  if (path.startsWith('/api/admin/')) {
+    if (!isAdmin(env, me)) return err('Accès réservé à l’équipe.', 403);
+    const q = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
+    const n = async t => (await db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).first()).n;
+    if (path === '/api/admin/stats') {
+      const day = 864e5, t0 = now() - 14 * day;
+      return json({
+        totals: { users: await n('users'), messages: await n('messages'), posts: await n('posts'), reels: await n('reels'), stories: await n('stories'), comments: await n('comments'), follows: await n('follows'), suspended: (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE suspended = 1').first()).n },
+        signups: await q("SELECT date(created/1000,'unixepoch') AS d, COUNT(*) AS n FROM users WHERE created > ? GROUP BY d ORDER BY d", t0),
+        messagesPerDay: await q("SELECT date(created/1000,'unixepoch') AS d, COUNT(*) AS n FROM messages WHERE created > ? GROUP BY d ORDER BY d", t0),
+        online: 0,
+      });
+    }
+    if (path === '/api/admin/users') {
+      const term = String(url.searchParams.get('q') || '').trim().replace(/[%_]/g, '').slice(0, 40);
+      const rows = await q(`SELECT u.id, u.username, u.name, u.email, u.email_ok, u.created, u.suspended, u.is_admin, u.birth_year,
+        (SELECT COUNT(*) FROM posts WHERE user_id = u.id) AS posts, (SELECT COUNT(*) FROM reels WHERE user_id = u.id) AS reels,
+        (SELECT COUNT(*) FROM follows WHERE followee = u.id) AS followers, (SELECT COUNT(*) FROM messages WHERE sender = u.id) AS sent
+        FROM users u WHERE (?1 = '' OR u.username LIKE '%' || ?1 || '%' OR u.name LIKE '%' || ?1 || '%' OR u.email LIKE '%' || ?1 || '%') ORDER BY u.id DESC LIMIT 100`, term);
+      return json({ users: rows });
+    }
+    if (path === '/api/admin/content') {
+      const kind = ['posts', 'reels', 'stories'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : 'posts';
+      return json({ kind, items: await q(`SELECT c.id, c.media, c.caption, c.created, u.username FROM ${kind} c JOIN users u ON u.id = c.user_id ORDER BY c.id DESC LIMIT 60`) });
+    }
+    if (req.method === 'POST') {
+      if (path === '/api/admin/suspend') {
+        const id = Number(body.id); if (id === me.id) return err('Tu ne peux pas te suspendre toi-même.');
+        await db.batch([db.prepare('UPDATE users SET suspended = ? WHERE id = ?').bind(body.on ? 1 : 0, id), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id)]);
+        sessionCache.clear(); return json({ ok: true });
+      }
+      if (path === '/api/admin/delete-user') {
+        const id = Number(body.id); if (id === me.id) return err('Utilise « Supprimer mon compte » pour toi-même.');
+        await eraseUser(env, id); return json({ ok: true });
+      }
+      if (path === '/api/admin/remove') {
+        const kind = ['posts', 'reels', 'stories'].includes(body.kind) ? body.kind : null, id = Number(body.id);
+        if (!kind) return err('Type inconnu.');
+        const r = await db.prepare(`SELECT * FROM ${kind} WHERE id = ?`).bind(id).first();
+        if (!r) return err('Introuvable.', 404);
+        await dropMedia(env, r, r.user_id);
+        await db.prepare(`DELETE FROM ${kind} WHERE id = ?`).bind(id).run();
+        return json({ ok: true });
+      }
+      if (path === '/api/admin/role') {
+        const id = Number(body.id); if (id === me.id) return err('Impossible sur ton propre compte.');
+        await db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').bind(body.on ? 1 : 0, id).run(); sessionCache.clear(); return json({ ok: true });
+      }
+    }
+    return err('Introuvable.', 404);
   }
 
   /* ----- notifications push ----- */
@@ -660,6 +761,7 @@ async function api(req, env, url) {
 
   /* ----- publications ----- */
   if (path === '/api/posts' && req.method === 'POST') {
+    if (rate('post:' + me.id, 10, 3600.0)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 300);
     const cm = await cleanMeta(env, me, body.meta);
     if (!cm) return err('Publication trop chargée.');
@@ -702,6 +804,7 @@ async function api(req, env, url) {
 
   /* ----- stories (24 h) ----- */
   if (path === '/api/stories' && req.method === 'POST') {
+    if (rate('st:' + me.id, 30, 3600000)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 150);
     const cm = await cleanMeta(env, me, body.meta);
     if (!cm) return err('Story trop chargée.');
@@ -768,6 +871,7 @@ async function api(req, env, url) {
     return json({ comments: results.reverse().map(c => ({ id: c.id, body: c.body, created: c.created, user: { id: c.uid, username: c.username, name: c.name, avatar: c.avatar }, canDelete: c.uid === me.id || t.user_id === me.id })) });
   }
   if (path === '/api/comments' && req.method === 'POST') {
+    if (rate('cm:' + me.id, 20, 60000)) return TOO_FAST();
     const kind = body.kind, id = Number(body.id);
     const text = String(body.body || '').trim().slice(0, 300);
     if (!text) return err('Écris quelque chose.');
@@ -790,6 +894,7 @@ async function api(req, env, url) {
 
   /* ----- reels (vidéos courtes) ----- */
   if (path === '/api/reels' && req.method === 'POST') {
+    if (rate('re:' + me.id, 15, 3600000)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 200);
     const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
     if (!info || info.owner !== me.id || !info.mime.startsWith('video/')) return err('Ajoute une vidéo.');
@@ -1174,6 +1279,7 @@ export class Hub extends DurableObject {
   async handle(me, ws, t, d, ack) {
     switch (t) {
       case 'msg:send': {
+        if (rate('ms:' + me.id, 40, 30000)) return ack({ error: 'Doucement ! Tu envoies trop vite.' });
         const to = Number(d.to);
         const kind = ['image', 'voice'].includes(d.kind) ? d.kind : 'text';
         if (to === me.id || !(await this.user(to))) return ack({ error: 'Message non envoyé.' });

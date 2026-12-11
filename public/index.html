@@ -81,6 +81,15 @@ window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():nu
         </div>
         <small class="hint" id="pw-hint" hidden>8 caractères minimum</small>
       </label>
+      <div id="f-extra" hidden>
+        <label class="field">
+          <span>Année de naissance</span>
+          <input id="in-birth" name="clik-b" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="ex. 2008">
+        </label>
+        <label class="chk" id="f-parental" hidden><input type="checkbox" id="in-parental"><span>J’ai moins de 16 ans et mon parent ou tuteur est d’accord pour que j’utilise Clik.</span></label>
+        <label class="chk"><input type="checkbox" id="in-consent"><span>J’ai lu et j’accepte les <a href="/legal.html#terms" target="_blank" rel="noopener">Conditions d’utilisation</a> et la <a href="/legal.html#privacy" target="_blank" rel="noopener">Politique de confidentialité</a>.</span></label>
+        <div class="hp" aria-hidden="true"><input id="in-website" name="website" tabindex="-1" autocomplete="off"></div>
+      </div>
       <button type="button" class="link-btn" id="forgot-link">Mot de passe oublié ?</button>
       <p class="form-error" id="auth-error" role="alert" hidden></p>
       <p class="form-info" id="auth-info" hidden></p>

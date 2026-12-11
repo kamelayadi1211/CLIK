@@ -177,6 +177,7 @@ function setMode(m) {
   $('tab-login').setAttribute('aria-selected', !sign);
   $('tab-signup').setAttribute('aria-selected', sign);
   $('f-name').hidden = !sign;
+  $('f-extra').hidden = !sign;
   $('f-user').hidden = reset;
   $('user-label').textContent = forgot ? 'Pseudo ou e-mail' : 'Pseudo';
   $('in-username').placeholder = forgot ? 'ton_pseudo ou toi@mail.com' : 'ton_pseudo';
@@ -199,6 +200,7 @@ $('pw-toggle').onclick = () => {
   i.classList.toggle('pw-mask', !show);
   $('pw-toggle').textContent = show ? 'Cacher' : 'Voir';
 };
+$('in-birth').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 4); const y = Number(e.target.value); $('f-parental').hidden = !(e.target.value.length === 4 && new Date().getFullYear() - y < 16); });
 $('in-code').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 6); });
 $('auth-form').onsubmit = async e => {
   e.preventDefault();
@@ -220,13 +222,13 @@ $('auth-form').onsubmit = async e => {
       enter(user);
     } else {
       const body = { username: $('in-username').value.trim().replace(/^@/, ''), password: $('in-password').value };
-      if (mode === 'signup') body.name = $('in-name').value;
+      if (mode === 'signup') Object.assign(body, { name: $('in-name').value, birthYear: Number($('in-birth').value), parental: $('in-parental').checked, consent: $('in-consent').checked, website: $('in-website').value });
       const { user } = await api(mode === 'signup' ? '/api/signup' : '/api/login', body);
       enter(user, null, mode === 'signup');
     }
   } catch (ex) {
     err.textContent = ex.message; err.hidden = false; $('auth-info').hidden = true;
-    const f = ex.field ? ($('in-' + ex.field)) : null;
+    const f = ex.field ? ($('in-' + ex.field)) : null;       // birth, consent, parental, password…
     if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
     const form = $('auth-form'); form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
   } finally { btn.removeAttribute('aria-busy'); }
@@ -237,7 +239,7 @@ const wipeLocal = () => { try { Object.keys(localStorage).filter(k => k === 'cli
 let snapT;
 function saveSnap() {
   clearTimeout(snapT);
-  snapT = setTimeout(() => { if (me) store.set('clik-boot', JSON.stringify({ user: me, cv: { conversations: [...convos.values()] } })); }, 600);
+  snapT = setTimeout(() => { if (me && consent() !== 'essential') store.set('clik-boot', JSON.stringify({ user: me, cv: { conversations: [...convos.values()] } })); }, 600);
 }
 async function boot() {
   let snap = null; try { snap = JSON.parse(store.get('clik-boot') || 'null'); } catch {}
@@ -250,6 +252,7 @@ async function boot() {
       if (navigator.onLine === false) return;
       wipeLocal(); location.reload(); return;
     }
+    window.__admin = !!first.admin;
     me = { ...me, ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status };
     refreshMeIcon(); setActBadge(first.activity || 0);
     const cv = await window.__cv; if (cv) { await loadConvos(cv); renderList(); }
@@ -259,6 +262,7 @@ async function boot() {
   try {
     const first = await window.__me;
     if (!first) throw 0;
+    window.__admin = !!first.admin;
     await enter({ ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status, activity: first.activity }, await window.__cv);
   } catch { $('auth').hidden = false; setMode('login'); }
   const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
@@ -266,7 +270,7 @@ async function boot() {
 async function enter(user, pre, fresh) {
   me = user;
   $('auth').hidden = true; app().hidden = false;
-  if (user.private === undefined) api('/api/me').then(d => { Object.assign(me, { private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status }); setActBadge(d.activity || 0); }).catch(() => {});
+  if (user.private === undefined) api('/api/me').then(d => { window.__admin = !!d.admin; Object.assign(me, { private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status }); setActBadge(d.activity || 0); }).catch(() => {});
   refreshMeIcon();
   connect();
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
@@ -1486,12 +1490,45 @@ function renderSettings() {
     h('div', { class: 's-group' },
       sRow({ icon: 'download', color: TILE.blue, title: 'Installer sur l’iPhone', sub: 'Safari, bouton Partager, puis « Sur l’écran d’accueil ». L’icône Y2K apparaît comme une vraie application.' })),
     h('div', { class: 's-group' },
+      sRow({ icon: 'shield', color: TILE.green, title: 'Politique de confidentialité', onclick: () => openLegal('privacy') }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Conditions d’utilisation', onclick: () => openLegal('terms') }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Remboursements', sub: 'Clik est gratuit : aucun paiement', onclick: () => openLegal('refunds') }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Cookies et stockage', right: h('span', { class: 's-val', text: consent() === 'all' ? 'Tout' : consent() === 'essential' ? 'Essentiel' : '—' }), onclick: () => { showConsent(true); } })),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'download', color: TILE.blue, title: 'Télécharger mes données', sub: 'Un fichier avec tout ce que Clik garde sur toi', onclick: exportData }),
+      sRow({ icon: 'trash', color: TILE.red, title: 'Demander la suppression de mes données', sub: 'Supprime ton compte et tout ce qui s’y rattache', danger: true, onclick: deleteAccountModal }),
+      ...(window.__admin ? [sRow({ icon: 'shield', color: TILE.purple, title: 'Espace staff', sub: 'Comptes, contenus, statistiques', onclick: () => { location.href = '/admin.html'; } })] : [])),
+    h('div', { class: 's-group' },
       sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.0.1 · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
-      sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } }),
-      sRow({ icon: 'trash', color: TILE.red, title: 'Supprimer mon compte', danger: true, onclick: deleteAccountModal })),
+      sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik · messages, appels audio et vidéo' }));
   pane.replaceChildren(content);
 }
+const openLegal = sec => { location.href = '/legal.html#' + sec; };
+async function exportData() {
+  try {
+    const r = await fetch('/api/me/export'); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
+    const blob = await r.blob(), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'clik-mes-donnees.json'; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(EN ? 'Your data was downloaded' : 'Tes données sont téléchargées');
+  } catch (e) { toast(e.message || 'Erreur'); }
+}
+/* --- bannière de consentement (stockage) --- */
+const consent = () => store.get('clik-consent');
+function showConsent(force) {
+  if (!force && consent()) return;
+  document.getElementById('consent')?.remove();
+  const done = v => { store.set('clik-consent', v); if (v === 'essential') wipeLocal(); b.remove(); if (tab === 'settings') renderSettings(); };
+  const b = h('div', { id: 'consent', class: 'consent', role: 'dialog', 'aria-label': 'Cookies et stockage' },
+    h('div', {}, h('b', { text: EN ? 'Your choice about storage' : 'Ton choix sur le stockage' }),
+      h('p', { text: EN ? 'Clik only uses what it needs to work: your login and your settings. No ads, no tracking, nothing sold. “Everything” also keeps a copy of your chats on this phone so the app opens faster.' : 'Clik utilise seulement ce qui est nécessaire : ta connexion et tes réglages. Aucune pub, aucun traçage, rien n’est vendu. « Tout accepter » garde aussi une copie de tes discussions sur ce téléphone pour ouvrir l’app plus vite.' }),
+      h('a', { href: '/legal.html#cookies', text: EN ? 'Learn more' : 'En savoir plus' })),
+    h('div', { class: 'consent-act' },
+      h('button', { class: 'btn-small', text: EN ? 'Essential only' : 'Essentiel seulement', onclick: () => done('essential') }),
+      h('button', { class: 'btn-primary', text: EN ? 'Accept all' : 'Tout accepter', onclick: () => done('all') })));
+  document.body.append(b);
+}
+setTimeout(() => showConsent(false), 900);
 async function blockedModal() {
   const list = h('div', { class: 'modal-list' }, h('p', { class: 'hint-box', text: 'Chargement…' }));
   openModal(h('h3', { text: 'Comptes bloqués' }), list, h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Fermer', onclick: () => { closeModal(); renderSettings(); } })));
@@ -1528,7 +1565,7 @@ function stopRing() { clearInterval(ringT); ringT = null; }
 /* ================= APPELS (WebRTC) ================= */
 let call = null, iceConfig = null;
 async function getIce() {
-  if (!iceConfig) { try { iceConfig = await api('/api/config'); } catch { iceConfig = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] }; } }
+  if (!iceConfig) { try { iceConfig = await api('/api/config'); } catch { iceConfig = { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] }; } }
   return iceConfig;
 }
 async function getMedia(kind) {
@@ -2331,12 +2368,13 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; } g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.10-7';
+const VERSION = '2026.12.11-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
     const open = vv.height < innerHeight - 90;
     const s = document.body.style;
+    document.documentElement.classList.toggle('kb', open);
     if (open) { s.top = vv.offsetTop + 'px'; s.height = vv.height + 'px'; s.bottom = 'auto'; scrollTo(0, 0); }
     else { s.top = ''; s.height = ''; s.bottom = ''; }
   };

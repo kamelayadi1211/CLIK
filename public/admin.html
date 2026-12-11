@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Clik · Staff</title>
+<link rel="icon" href="/favicon.png">
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--ink:#14151a;--muted:#555a68;--line:#e2e4e9;--blue:#3a49e0;--red:#c62828}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0b0f;--card:#14151a;--ink:#f3f4f7;--muted:#a9aebf;--line:#24262e;--blue:#8c97ff;--red:#ff6b6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 18px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header b{font-size:18px;flex:1}
+a{color:var(--blue)}
+main{max-width:1000px;margin:0 auto;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.stat b{display:block;font-size:26px}
+.stat span{color:var(--muted);font-size:13px}
+h2{margin:26px 0 10px;font-size:18px}
+input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-height:44px}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:8px 12px;min-height:40px}
+button.danger{color:var(--red);border-color:var(--red)}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+th{color:var(--muted);font-weight:600}
+.scroll{overflow-x:auto}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;border:1px solid var(--line);color:var(--muted)}
+.tag.bad{color:var(--red);border-color:var(--red)}
+.items{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.items .it{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:13px}
+.items img,.items video{width:100%;aspect-ratio:1;object-fit:cover;background:#000;display:block}
+.items .m{padding:8px;display:flex;flex-direction:column;gap:6px}
+.bars{display:flex;align-items:flex-end;gap:4px;height:70px}
+.bars i{flex:1;background:var(--blue);border-radius:4px 4px 0 0;min-height:2px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#deny{text-align:center;padding:60px 18px}
+</style>
+</head>
+<body>
+<header><b>Clik · Staff</b><a href="/">← Retour à l’app</a></header>
+<main id="main" hidden>
+  <div class="grid" id="stats"></div>
+  <h2>Inscriptions (14 jours)</h2><div class="card"><div class="bars" id="bars"></div></div>
+  <h2>Comptes</h2>
+  <div class="row"><input id="q" placeholder="Chercher un pseudo, un nom, un e-mail" style="flex:1;min-width:200px"><button id="go">Chercher</button></div>
+  <div class="card scroll" style="margin-top:10px"><table><thead><tr><th>Compte</th><th>E-mail</th><th>Créé</th><th>Activité</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+  <h2>Contenus</h2>
+  <div class="row"><select id="kind"><option value="posts">Publications</option><option value="reels">Reels</option><option value="stories">Stories</option></select></div>
+  <div class="items" id="items" style="margin-top:10px"></div>
+  <p style="color:var(--muted);font-size:13px;margin-top:30px">Respect de la vie privée : cet espace ne montre pas le contenu des messages privés. Il affiche seulement des statistiques.</p>
+</main>
+<div id="deny" hidden><h2>Accès réservé</h2><p>Connecte-toi avec un compte de l’équipe sur <a href="/">Clik</a>, puis reviens ici.</p></div>
+<script>
+const $ = id => document.getElementById(id);
+const api = async (p, body) => { const r = await fetch(p, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}); const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'Erreur'), { status: r.status }); return d; };
+const el = (t, props = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(props)) k === 'text' ? e.textContent = v : k.startsWith('on') ? e[k] = v : e.setAttribute(k, v); e.append(...kids.filter(Boolean)); return e; };
+const date = ms => new Date(ms).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+async function stats() {
+  const d = await api('/api/admin/stats'), L = { users: 'Comptes', messages: 'Messages', posts: 'Publications', reels: 'Reels', stories: 'Stories', comments: 'Commentaires', follows: 'Abonnements', suspended: 'Suspendus' };
+  $('stats').replaceChildren(...Object.entries(d.totals).map(([k, v]) => el('div', { class: 'card stat' }, el('b', { text: String(v) }), el('span', { text: L[k] }))));
+  const max = Math.max(1, ...d.signups.map(x => x.n));
+  $('bars').replaceChildren(...d.signups.map(x => el('i', { style: `height:${Math.max(4, x.n / max * 100)}%`, title: `${x.d} : ${x.n}` })));
+  if (!d.signups.length) $('bars').textContent = 'Aucune inscription récente.';
+}
+async function users() {
+  const { users } = await api('/api/admin/users?q=' + encodeURIComponent($('q').value));
+  $('users').replaceChildren(...users.map(u => el('tr', {},
+    el('td', {}, el('b', { text: u.name }), el('br'), el('span', { text: '@' + u.username }), ' ', u.is_admin ? el('span', { class: 'tag', text: 'staff' }) : null, u.suspended ? el('span', { class: 'tag bad', text: 'suspendu' }) : null),
+    el('td', { text: u.email ? u.email + (u.email_ok ? '' : ' (non confirmé)') : '—' }),
+    el('td', { text: date(u.created) + (u.birth_year ? ' · né en ' + u.birth_year : '') }),
+    el('td', { text: `${u.posts} publis · ${u.reels} reels · ${u.followers} abonnés · ${u.sent} messages` }),
+    el('td', {}, el('div', { class: 'row' },
+      el('button', { text: u.suspended ? 'Réactiver' : 'Suspendre', onclick: async () => { if (u.suspended || confirm('Suspendre @' + u.username + ' ?')) { await api('/api/admin/suspend', { id: u.id, on: !u.suspended }); users(); stats(); } } }),
+      el('button', { text: u.is_admin ? 'Retirer staff' : 'Rendre staff', onclick: async () => { if (confirm('Changer le rôle de @' + u.username + ' ?')) { await api('/api/admin/role', { id: u.id, on: !u.is_admin }); users(); } } }),
+      el('button', { class: 'danger', text: 'Supprimer', onclick: async () => { if (confirm('Supprimer définitivement @' + u.username + ' et toutes ses données ?')) { await api('/api/admin/delete-user', { id: u.id }); users(); stats(); } } }))))));
+}
+async function content() {
+  const { kind, items } = await api('/api/admin/content?kind=' + $('kind').value);
+  $('items').replaceChildren(...items.map(i => {
+    const src = '/api/media/' + String(i.media).split(',')[0].replace(/[^a-f0-9]/g, '').slice(0, 32);
+    const media = kind === 'reels' ? el('video', { src, muted: '', playsinline: '', preload: 'metadata', controls: '' }) : el('img', { src, loading: 'lazy', alt: '' });
+    return el('div', { class: 'it' }, media, el('div', { class: 'm' }, el('b', { text: '@' + i.username }), el('span', { text: (i.caption || '').slice(0, 80) }), el('span', { style: 'color:var(--muted)', text: date(i.created) }),
+      el('button', { class: 'danger', text: 'Retirer', onclick: async () => { if (confirm('Retirer ce contenu ?')) { await api('/api/admin/remove', { kind, id: i.id }); content(); stats(); } } })));
+  }));
+  if (!items.length) $('items').textContent = 'Rien pour l’instant.';
+}
+(async () => {
+  try { await stats(); } catch { $('deny').hidden = false; return; }
+  $('main').hidden = false; users(); content();
+  $('go').onclick = users; $('q').onkeydown = e => { if (e.key === 'Enter') users(); }; $('kind').onchange = content;
+})();
+</script>
+</body>
+</html>
