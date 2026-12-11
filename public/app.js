@@ -2396,7 +2396,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.11-3';
+const VERSION = '2026.12.11-4';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
