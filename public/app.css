@@ -1216,3 +1216,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):
 .row,.msg-item,.post-card{content-visibility:auto;contain-intrinsic-size:auto 72px}
 .bubble{contain:layout paint}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+.pf-tabs.two{display:flex;justify-content:center;gap:0}
+.pf-tabs.two button{flex:1;height:46px;display:grid;place-items:center;color:var(--muted);border-bottom:2px solid transparent}
+.pf-tabs.two button.on{color:var(--ink);border-bottom-color:var(--ink)}
+.pv-save.on svg{fill:currentColor}

@@ -254,6 +254,7 @@ async function eraseUser(env, id) {
       db.prepare('DELETE FROM reel_likes WHERE user_id = ?1 OR reel_id IN (SELECT id FROM reels WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM story_likes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM post_likes WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM saves WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
       db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
@@ -453,7 +454,7 @@ async function api(req, env, url) {
       db.prepare('SELECT pending AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ? AND pending = 0').bind(p.id, me.id),
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
-      db.prepare("SELECT id, media, caption, meta, created, pinned, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments, (SELECT COUNT(*) FROM post_likes WHERE post_id = posts.id) AS likes, EXISTS(SELECT 1 FROM post_likes WHERE post_id = posts.id AND user_id = ?2) AS liked FROM posts WHERE user_id = ?1 ORDER BY pinned DESC, id DESC LIMIT 60").bind(p.id, me.id),
+      db.prepare("SELECT id, media, caption, meta, created, pinned, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments, (SELECT COUNT(*) FROM post_likes WHERE post_id = posts.id) AS likes, EXISTS(SELECT 1 FROM post_likes WHERE post_id = posts.id AND user_id = ?2) AS liked, EXISTS(SELECT 1 FROM saves WHERE post_id = posts.id AND user_id = ?2) AS saved FROM posts WHERE user_id = ?1 ORDER BY pinned DESC, id DESC LIMIT 60").bind(p.id, me.id),
     ]);
     const rel = iFollow.results[0];
     const canSee = isMe || !p.private || (rel && !rel.x);
@@ -705,6 +706,25 @@ async function api(req, env, url) {
   if (path === '/api/push/unsubscribe' && req.method === 'POST') {
     await db.prepare('DELETE FROM push_subs WHERE endpoint = ? AND user_id = ?').bind(String(body.endpoint || ''), me.id).run();
     return json({ ok: true });
+  }
+
+  /* ----- publications enregistrées ----- */
+  if (path === '/api/posts/save' && req.method === 'POST') {
+    const id = Number(body.id), on = body.on !== false;
+    if (on) {
+      const po = await db.prepare(`SELECT t.id FROM posts t WHERE t.id = ?1 AND ${NOT_BLOCKED('t.user_id')} AND ${CAN_SEE('t.user_id')}`).bind(id, me.id).first();
+      if (!po) return err('Publication introuvable.', 404);
+      await db.prepare('INSERT OR IGNORE INTO saves(user_id, post_id, created) VALUES (?,?,?)').bind(me.id, id, now()).run();
+    } else await db.prepare('DELETE FROM saves WHERE user_id = ? AND post_id = ?').bind(me.id, id).run();
+    return json({ saved: on });
+  }
+  if (path === '/api/saves') {
+    const { results } = await db.prepare(`SELECT t.id, t.media, t.caption, t.meta, t.created, t.pinned, u.id AS uid, u.username, u.name, u.avatar,
+      (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = t.id) AS comments, (SELECT COUNT(*) FROM post_likes WHERE post_id = t.id) AS likes,
+      EXISTS(SELECT 1 FROM post_likes WHERE post_id = t.id AND user_id = ?2) AS liked, 1 AS saved
+      FROM saves sv JOIN posts t ON t.id = sv.post_id JOIN users u ON u.id = t.user_id
+      WHERE sv.user_id = ?2 AND ${NOT_BLOCKED('t.user_id')} AND ${CAN_SEE('t.user_id')} ORDER BY sv.created DESC LIMIT 100`).bind(0, me.id).all();
+    return json({ posts: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, meta: r.meta, created: r.created, pinned: 0, comments: r.comments, likes: r.likes, liked: r.liked, saved: 1, author: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })) });
   }
 
   /* ----- j'aime sur les publications ----- */

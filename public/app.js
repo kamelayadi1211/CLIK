@@ -45,6 +45,7 @@ const ICONS = {
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>',
   video: '<rect x="3" y="6" width="13" height="12" rx="3"/><path d="m16 10 5-3v10l-5-3z"/>',
   back: '<path d="m15 5-7 7 7 7"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4.5L6 21z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
   photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
@@ -1072,7 +1073,7 @@ function renderProfile(p, posts) {
       (p.isMe && !me.email) ? h('button', { class: 'pf-secure', onclick: () => emailModal(false) },
         h('i', {}, ic('shield', 22)), h('div', {}, h('b', { text: 'Protège ton compte' }), h('span', { text: 'Ajoute ton e-mail pour retrouver ton accès.' })), h('em', { text: 'Ajouter' })) : null,
       p.blocked ? h('p', { class: 'p-note', text: 'Tu as bloqué cette personne. Elle ne peut plus t’écrire ni t’appeler.' }) : null,
-      h('div', { class: 'pf-tabs' }, h('span', { 'aria-label': 'Publications' }, ic('grid', 22))), grid));
+      p.isMe ? tabsWithSaved(grid, posts, p) : h('div', { class: 'pf-tabs' }, h('span', { 'aria-label': 'Publications' }, ic('grid', 22))), grid));
 }
 let statusAudio = null;
 function statusChip(p) {
@@ -1125,6 +1126,22 @@ function statusModal(p, st) {
   openModal(h('h3', { text: 'Ton statut' }), h('p', { class: 'm-text', text: 'Un mot, une humeur, une chanson. Il disparaît au bout de 24 h.' }),
     field('Texte', text), chosen, field('Ajouter une chanson', q), res,
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
+}
+let savedCache = null;
+function tabsWithSaved(grid, posts, p) {
+  const t1 = h('button', { class: 'on', 'aria-label': 'Publications' }, ic('grid', 22)), t2 = h('button', { 'aria-label': EN ? 'Saved' : 'Enregistrés' }, ic('bookmark', 22));
+  const show = async saved => {
+    t1.classList.toggle('on', !saved); t2.classList.toggle('on', saved);
+    if (!saved) { grid.className = 'posts'; grid.replaceChildren(...posts.map((po, i) => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, posts, i) }, thumb(po)))); if (!posts.length) grid.className = 'posts-empty', grid.textContent = 'Pas encore de publication. Partage ta première photo.'; return; }
+    grid.className = 'posts-empty'; grid.textContent = '…';
+    try {
+      savedCache = savedCache || (await api('/api/saves')).posts; const list = savedCache;
+      if (!list.length) { grid.className = 'posts-empty'; grid.textContent = EN ? 'Nothing saved yet. Tap “Save” on a post.' : 'Rien d’enregistré. Touche « Enregistrer » sur une publication.'; return; }
+      grid.className = 'posts'; grid.replaceChildren(...list.map((po, i) => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(po.author, list, i) }, thumb(po))));
+    } catch (ex) { grid.textContent = ex.message; }
+  };
+  t1.onclick = () => show(false); t2.onclick = () => show(true);
+  return h('div', { class: 'pf-tabs two' }, t1, t2);
 }
 function thumb(po) {
   const t = h('div', { class: 'thumb' });
@@ -2096,7 +2113,7 @@ function openPost(p, list, i) { pv = { p, list, i, paused: false }; $('pview').h
 function closePost() { stopMusic(); pv = null; $('pview').hidden = true; $('pview-stage').replaceChildren(); }
 function showPost() {
   stopMusic();
-  const { p, list, i } = pv, po = list[i], meta = po.meta;
+  const { list, i } = pv, po = list[i], p = po.author ? { ...po.author, isMe: po.author.id === me.id } : pv.p, meta = po.meta;
   pv.paused = false;
   const hasSound = !!meta?.music;
   $('pview-top').replaceChildren(...[avatar(p, 36, false),
@@ -2120,7 +2137,11 @@ function showPost() {
     const want = !po.liked; po.liked = want; po.likes = Math.max(0, (po.likes || 0) + (want ? 1 : -1)); paintLk();
     api('/api/posts/like', { id: po.id, like: want }).then(d => { po.liked = d.liked; po.likes = d.likes; paintLk(); }).catch(ex => { po.liked = !want; po.likes += want ? -1 : 1; paintLk(); toast(ex.message); });
   };
-  foot.push(h('div', { class: 'pv-actions' }, lk, cb));
+  const sv = h('button', { class: 'pv-like pv-save', 'aria-label': EN ? 'Save' : 'Enregistrer' });
+  const paintSv = () => { sv.className = 'pv-like pv-save' + (po.saved ? ' on' : ''); sv.replaceChildren(ic('bookmark', 20), h('span', { text: po.saved ? (EN ? 'Saved' : 'Enregistré') : (EN ? 'Save' : 'Enregistrer') })); };
+  paintSv();
+  sv.onclick = () => { const want = !po.saved; po.saved = want ? 1 : 0; paintSv(); api('/api/posts/save', { id: po.id, on: want }).then(() => { savedCache = null; if (want) toast(EN ? 'Saved to your profile' : 'Enregistré dans ton profil'); }).catch(ex => { po.saved = want ? 0 : 1; paintSv(); toast(ex.message); }); };
+  foot.push(h('div', { class: 'pv-actions' }, lk, cb, sv));
   if (hasSound) { foot.push(musicChip(meta.music, 'spin')); startMusic(meta.music); }
   $('pview-foot').replaceChildren(...foot);
   $('pview-prev').hidden = i === 0; $('pview-next').hidden = i === list.length - 1;
@@ -2397,7 +2418,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.15-1';
+const VERSION = '2026.12.15-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
