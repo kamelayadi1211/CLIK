@@ -1220,3 +1220,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):
 .pf-tabs.two button{flex:1;height:46px;display:grid;place-items:center;color:var(--muted);border-bottom:2px solid transparent}
 .pf-tabs.two button.on{color:var(--ink);border-bottom-color:var(--ink)}
 .pv-save.on svg{fill:currentColor}
+.pf-secure-wrap{position:relative}
+.pf-secure-wrap .pf-secure{width:100%;padding-right:44px}
+.pf-x{position:absolute;top:8px;right:8px;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:var(--muted);background:var(--hover)}
+.pf-x:active{transform:scale(.92)}
