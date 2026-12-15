@@ -2341,6 +2341,21 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   const overlayOpen = () => !!document.querySelector('.pg, .studio, .cm-sheet') || ['story', 'pview', 'call', 'incoming', 'lightbox', 'modal'].some(i => $(i) && !$(i).hidden);
   let g = null;
   const root = document.getElementById('app');
+  const pageEl = t => document.querySelector((t === 'messages' || t === 'discover') ? '.side' : '.main');
+  function startPeek(dir) {                                       // copie figée de la page actuelle + vraie page voisine à côté
+    const from = tab, to = ORDER[g.cur + dir], curEl = pageEl(from);
+    const wrap = document.createElement('div'); wrap.className = 'app peek-app';
+    wrap.dataset.tab = app().dataset.tab; wrap.dataset.view = app().dataset.view; wrap.setAttribute('aria-hidden', 'true');
+    const clone = curEl.cloneNode(true);
+    clone.querySelectorAll('video,audio,iframe').forEach(n => n.remove());
+    clone.querySelectorAll('[id]').forEach(n => n.removeAttribute('id')); clone.removeAttribute('id');
+    wrap.append(clone); document.body.append(wrap);
+    app().classList.add('noanim');
+    setTab(to);
+    const el = pageEl(to); el.style.transition = 'none'; el.style.willChange = 'transform';
+    el.style.transform = `translate3d(${dir * innerWidth}px,0,0)`;
+    g.peek = { wrap, from, to, el, dir, x: 0 };
+  }
   const detailBack = () => {
     if (app().dataset.view !== 'detail') return null;
     if (!$('pane-chat').hidden) return $('back');
@@ -2365,19 +2380,29 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     g.dx = dx;
     if (g.mode === 'back' && g.el) g.el.style.transform = `translateX(${Math.max(0, dx)}px)`;
     if (g.mode === 'tab') {
-      if (!g.el) {                                            // la page visible suit le doigt
-        g.el = app().dataset.view === 'detail' ? ($('pane-chat').hidden ? $('pane-profile') : $('pane-chat')) : document.querySelector(tab === 'messages' ? '.side' : '.main');
-        g.cur = ORDER.indexOf(tab === 'settings' ? 'me' : tab);
-        if (g.el) g.el.style.transition = 'none';
-        if (g.cur === 0 && dx > 0 && app().dataset.view !== 'detail') {   // zone caméra derrière la page
-          g.cam = h('div', { class: 'swipe-cam' }, h('i', {}, ic('camera', 34)), h('b', { text: EN ? 'Story' : 'Story' }));
+      const W = innerWidth;
+      if (!g.init) {
+        g.init = true; g.cur = ORDER.indexOf(tab === 'settings' ? 'me' : tab);
+        const detail = app().dataset.view === 'detail', dir = dx < 0 ? 1 : -1;
+        if (!detail && g.cur === 0 && dx > 0) {                       // zone caméra derrière la page
+          g.el = pageEl(tab); if (g.el) g.el.style.transition = 'none';
+          g.cam = h('div', { class: 'swipe-cam' }, h('i', {}, ic('camera', 34)), h('b', { text: 'Story' }));
           document.body.append(g.cam);
-        }
+        } else if (!detail && ORDER[g.cur + dir]) startPeek(dir);      // la page voisine arrive à côté
+        else { g.el = detail ? ($('pane-chat').hidden ? $('pane-profile') : $('pane-chat')) : pageEl(tab); if (g.el) g.el.style.transition = 'none'; }
       }
-      const W = innerWidth, edge = (g.cur === 0 && dx > 0 && !g.cam) || (g.cur === ORDER.length - 1 && dx < 0);
-      const x = edge ? dx * .25 : dx;
-      if (g.el) { g.el.style.transform = `translateX(${x}px)`; g.el.style.opacity = String(1 - Math.min(.45, Math.abs(x) / W * .6)); }
-      if (g.cam) { g.cam.style.opacity = String(Math.min(1, Math.max(0, dx) / 160)); g.cam.firstChild.style.transform = `scale(${.6 + Math.min(.5, Math.max(0, dx) / W)})`; }
+      if (g.peek) {
+        const d = g.peek.dir, x = d > 0 ? Math.min(0, dx) : Math.max(0, dx);   // on ne peut aller que vers la page voisine
+        g.peek.x = x;
+        g.peek.wrap.style.transform = `translate3d(${x}px,0,0)`;
+        g.peek.el.style.transform = `translate3d(${d * W + x}px,0,0)`;
+        g.peek.wrap.style.setProperty('--sh', String(Math.min(1, Math.abs(x) / W)));
+      } else {
+        const edge = !g.cam;
+        const x = edge ? dx * .25 : dx;
+        if (g.el) g.el.style.transform = `translate3d(${x}px,0,0)`;
+        if (g.cam) { g.cam.style.opacity = String(Math.min(1, Math.max(0, dx) / 160)); g.cam.firstChild.style.transform = `scale(${.6 + Math.min(.5, Math.max(0, dx) / W)})`; if (g.el) g.el.style.transform = `translate3d(${Math.max(0, dx)}px,0,0)`; }
+      }
     }
   }, { passive: true });
   const end = () => {
@@ -2392,35 +2417,37 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
       return;
     }
     if (mode !== 'tab') return;
-    const gg = this_g; const cam = gg.cam, pg = gg.el, W = innerWidth;
-    const reset = () => { if (pg) { pg.style.transition = ''; pg.style.transform = ''; pg.style.opacity = ''; } if (cam) cam.remove(); };
+    const gg = this_g, W = innerWidth, pk = gg.peek, cam = gg.cam, pg = gg.el;
     const commit = Math.abs(dx) >= 70 || (fast && Math.abs(dx) > 35);
-    const cur = gg.cur != null ? gg.cur : ORDER.indexOf(tab === 'settings' ? 'me' : tab);
-    const wantsCam = cam && dx > 0 && cur === 0;
-    const nx = cur + (dx < 0 ? 1 : -1);
-    const valid = wantsCam || (nx >= 0 && nx < ORDER.length);
-    if (!commit || !valid || cur < 0) {                       // retour élastique
-      if (pg) { pg.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1), opacity .25s'; pg.style.transform = ''; pg.style.opacity = ''; }
-      if (cam) { cam.style.transition = 'opacity .2s'; cam.style.opacity = '0'; }
-      setTimeout(reset, 260); return;
+    if (pk) {
+      const ok = commit && (pk.dir > 0 ? dx < 0 : dx > 0), T = 'transform .32s cubic-bezier(.16,1,.3,1)';
+      pk.wrap.style.transition = T; pk.el.style.transition = T;
+      pk.wrap.style.transform = `translate3d(${ok ? -pk.dir * W : 0}px,0,0)`;
+      pk.el.style.transform = `translate3d(${ok ? 0 : pk.dir * W}px,0,0)`;
+      setTimeout(() => {
+        if (!ok) setTab(pk.from);                                   // retour : on remet la page d'origine
+        pk.el.style.transition = ''; pk.el.style.transform = ''; pk.el.style.willChange = '';
+        pk.wrap.remove();
+        setTimeout(() => app().classList.remove('noanim'), 80);
+      }, 330);
+      return;
     }
-    const dir = dx < 0 ? -1 : 1;
-    if (pg) { pg.style.transition = 'transform .2s cubic-bezier(.4,0,1,1), opacity .2s'; pg.style.transform = `translateX(${dir * W}px)`; pg.style.opacity = '0'; }
-    if (cam) cam.style.opacity = '1';
-    setTimeout(() => {
-      if (wantsCam) { addStory(); setTimeout(reset, 320); return; }
-      app().dataset.dir = dx < 0 ? 'l' : 'r';
-      setTab(ORDER[nx]);
-      reset();
-      root.classList.remove('swipe-anim'); void root.offsetWidth; root.classList.add('swipe-anim');
-      setTimeout(() => root.classList.remove('swipe-anim'), 300);
-    }, 190);
+    const reset = () => { if (pg) { pg.style.transition = ''; pg.style.transform = ''; pg.style.opacity = ''; } if (cam) cam.remove(); };
+    const wantsCam = cam && dx > 0 && gg.cur === 0;
+    if (wantsCam && commit) {
+      pg.style.transition = 'transform .24s cubic-bezier(.4,0,1,1)'; pg.style.transform = `translate3d(${W}px,0,0)`; cam.style.opacity = '1';
+      setTimeout(() => { addStory(); setTimeout(reset, 340); }, 220);
+      return;
+    }
+    if (pg) { pg.style.transition = 'transform .3s cubic-bezier(.16,1,.3,1)'; pg.style.transform = ''; }
+    if (cam) { cam.style.transition = 'opacity .2s'; cam.style.opacity = '0'; }
+    setTimeout(reset, 320);
   };
   root.addEventListener('touchend', end, { passive: true });
-  root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
+  root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.15-4';
+const VERSION = '2026.12.15-5';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
