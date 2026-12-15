@@ -1252,7 +1252,7 @@ async function refreshPush() {
 /* ================= PAGES PLEIN ÉCRAN ================= */
 function openPage(title, { left, right, onClose } = {}) {
   const body = h('div', { class: 'pg-body' });
-  const close = () => { page.classList.add('out'); setTimeout(() => page.remove(), 270); onClose && onClose(); };
+  const close = () => { page.classList.add('out'); setTimeout(() => page.remove(), 300); onClose && onClose(); };
   const page = h('div', { class: 'pg', role: 'dialog', 'aria-label': title },
     h('header', { class: 'pg-head' }, left || h('button', { class: 'icon-btn', 'aria-label': 'Retour', onclick: close }, ic('back', 22)), h('h2', { text: title }), right || h('span', { class: 'pg-sp' })), body);
   document.body.append(page);
@@ -2420,7 +2420,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.15-3';
+const VERSION = '2026.12.15-4';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
