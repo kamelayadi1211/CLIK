@@ -1183,3 +1183,36 @@ html.kb .modal .modal-card{max-height:100%;overflow:auto;border-radius:22px!impo
   .st-frame-wrap .frame{width:min(calc(100vw - 32px),calc((100dvh - 290px) * var(--ar,.5625)),520px)}
   .st-sheet{max-height:70%;padding-bottom:env(safe-area-inset-bottom)}
 }
+
+/* ===== V20 : nouveau style (noir profond, accent dégradé) ===== */
+:root[data-theme="dark"],:root:not([data-theme="light"]){--grad:linear-gradient(135deg,#6a5cff 0%,#b05cff 55%,#ff5fa2 100%)}
+:root[data-theme="dark"]{--bg:#050507;--surface:#0e0f13;--hover:#16181d;--line:rgba(255,255,255,.08);--ink:#f5f6f8;--ink-2:#d6d9e0;--muted:#a2a7b8}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#050507;--surface:#0e0f13;--hover:#16181d;--line:rgba(255,255,255,.08)}}
+:root[data-theme="light"]{--grad:linear-gradient(135deg,#4a3cff,#a43cff 55%,#ff3c8e)}
+body{background:var(--bg)}
+/* boutons et bulles en dégradé */
+.btn-primary,.btn-small.primary,.st-top .btn-small.primary{background:var(--grad)!important;color:#fff!important;border:0;box-shadow:0 8px 24px -8px rgba(144,80,255,.65)}
+.bubble.me{background:var(--grad);color:#fff;border:0}
+.bubble.them{background:var(--surface);border-color:var(--line)}
+.bubble{border-radius:22px}
+.tab-badge,.st .plus{background:var(--grad)}
+.q-chip[aria-pressed="true"]{background:var(--grad)}
+/* barre d'onglets : verre mat flottant */
+.tabbar{background:color-mix(in srgb,var(--surface) 88%,transparent);border-top:1px solid var(--line)}
+.tabbar button[aria-current="true"] .ico::after{background:var(--grad)}
+.tabbar button[aria-current="true"]{color:var(--ink)}
+/* cartes et listes plus nettes */
+.row{border-radius:18px}
+.row:hover,.row[aria-current="true"]{background:var(--hover)}
+.s-group,.pf-secure,.modal-card{border:1px solid var(--line);border-radius:22px}
+.modal-card{background:var(--surface);box-shadow:0 30px 80px rgba(0,0,0,.6)}
+input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):not([type=range]),textarea{border-radius:16px}
+.modal input:focus,.modal textarea:focus,.field input:focus{box-shadow:0 0 0 2px #8b6bff}
+/* titres plus fins et modernes */
+.p-bar h2,.reels-top h2,.s-wrap>h1,.p-name{letter-spacing:-.035em}
+.avatar,.av{box-shadow:0 0 0 1px var(--line)}
+.st-ring,.story-ring{background:var(--grad)}
+/* vitesse : le navigateur saute ce qui est hors écran */
+.row,.msg-item,.post-card{content-visibility:auto;contain-intrinsic-size:auto 72px}
+.bubble{contain:layout paint}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}

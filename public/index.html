@@ -15,7 +15,7 @@
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0b0b0f" media="(prefers-color-scheme: dark)">
 <link rel="stylesheet" href="/app.css">
-<script>try{var t=localStorage.getItem('clik-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}
+<script>try{var t=localStorage.getItem('clik-theme');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:(t==='auto'?'':'dark');if(t==='auto')document.documentElement.removeAttribute('data-theme')}catch(e){}
 // on lance tout de suite les premières requêtes, sans attendre le reste de la page
 window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(function(){return null});
 window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null});</script>

@@ -29,6 +29,7 @@ const pinnedChat = id => !!prefs.get(id)?.pinned;
 const quality = () => { try { return localStorage.getItem('clik-quality') === 'max' ? 'max' : 'normal'; } catch { return 'normal'; } };
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
+  if (tag === 'img') { el.decoding = 'async'; if (!props || props.loading == null) el.loading = 'lazy'; }
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') el.className = v;
@@ -2396,7 +2397,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { if (g && g.el) { g.el.style.transform = ''; g.el.style.transition = ''; g.el.style.opacity = ''; } if (g && g.cam) g.cam.remove(); g = null; }, { passive: true });
 })();
 
-const VERSION = '2026.12.11-4';
+const VERSION = '2026.12.15-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
