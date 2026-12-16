@@ -14,7 +14,7 @@ const EN = LANG === 'en';
 const ACCENTS = [['#2438ff', '#4a5bff', EN ? 'Blue' : 'Bleu'], ['#7c4dff', '#9b7bff', EN ? 'Purple' : 'Violet'], ['#ff2d87', '#ff5aa3', EN ? 'Pink' : 'Rose'], ['#ff7a1a', '#ff9a4d', 'Orange'], ['#12b76a', '#34d08a', EN ? 'Green' : 'Vert'], ['#0aa5c0', '#2cc4de', EN ? 'Teal' : 'Turquoise']];
 function applyAccent() {
   const id = Number(store.get('clik-accent')) || 0, a = ACCENTS[id] || ACCENTS[0];
-  const dark = document.documentElement.dataset.theme === 'dark' || (document.documentElement.dataset.theme !== 'light' && matchMedia('(prefers-color-scheme:dark)').matches);
+  const dark = false;
   if (id === 0) document.documentElement.style.removeProperty('--blue'); else document.documentElement.style.setProperty('--blue', dark ? a[1] : a[0]);
 }
 applyAccent();
@@ -1549,7 +1549,6 @@ function renderSettings() {
       sRow({ icon: 'archive', color: TILE.purple, title: 'Archive des stories', sub: 'Retrouve toutes tes anciennes stories', onclick: openArchive }),
       sRow({ icon: 'photo', color: TILE.teal, title: 'Qualité des envois', sub: 'Maximale : aucune perte. Normale : plus léger.', right: qualitySeg() })),
     h('div', { class: 's-group' },
-      sRow({ icon: 'moon', color: TILE.gray, title: 'Thème', right: seg }),
       sRow({ icon: 'palette', color: TILE.pink, title: 'Couleur', right: accentPicker() }),
       sRow({ icon: 'globe', color: TILE.blue, title: 'Langue', right: langSeg() })),
     h('div', { class: 's-group' },
@@ -2493,7 +2492,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.17-1';
+const VERSION = '2026.12.17-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

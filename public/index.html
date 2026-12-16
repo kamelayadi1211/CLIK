@@ -16,10 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;900&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=VT323&display=swap">
 <link rel="stylesheet" href="/app.css">
-<script>try{var t=localStorage.getItem('clik-theme');if(localStorage.getItem('clik-theme-v')!=='3'){t='y2k';localStorage.setItem('clik-theme','y2k');localStorage.setItem('clik-theme-v','3')}document.documentElement.dataset.theme=(t==='light'||t==='dark'||t==='y2k')?t:(t==='auto'?'':'y2k');if(t==='auto')document.documentElement.removeAttribute('data-theme')}catch(e){}
-// on lance tout de suite les premières requêtes, sans attendre le reste de la page
-window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(function(){return null});
-window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null});</script>
+<script>document.documentElement.dataset.theme='y2k'</script>
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true"><img class="brand-logo big" src="/logo-dark-192.png" alt=""></div>
