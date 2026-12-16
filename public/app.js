@@ -135,11 +135,39 @@ function callText(m, mine) {
   if (c.status === 'cancelled') return { text: mine ? `Appel ${kind} annulé` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
   return { text: mine ? `Appel ${kind} sans réponse` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
 }
+const gcache = new Map(); // réponses GET gardées 20 s : un 2e clic est instantané
+const CACHEABLE = /^\/api\/(suggestions|reels|stories|saves)(\?|$)/;
 async function api(path, body) {
+  const get = body === undefined;
+  if (get && CACHEABLE.test(path)) {
+    const c = gcache.get(path);
+    if (c && Date.now() - c.t < 20000) return c.p;
+    const p = rawApi(path); gcache.set(path, { t: Date.now(), p });
+    p.catch(() => gcache.delete(path));
+    return p;
+  }
+  if (!get) gcache.clear();
+  return rawApi(path, body);
+}
+async function rawApi(path, body) {
   const res = await fetch(path, body !== undefined ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw Object.assign(new Error(data.error || 'Erreur réseau.'), data, { status: res.status });
   return data;
+}
+/* on charge en arrière-plan ce que tu vas probablement ouvrir */
+function warmUp() {
+  const go = () => {
+    ['/api/suggestions', '/api/reels', '/api/saves'].forEach(p => api(p).catch(() => {}));
+    if (me) fetchProfile(me.username).catch(() => {});
+    [...convos.keys()].filter(id => !threads.has(id)).slice(0, 8).forEach(id =>
+      rawApi('/api/messages/' + id).then(d => {
+        if (threads.has(id)) return;
+        threads.set(id, d.messages); hasMore.set(id, d.more); iBlocked.set(id, d.blocked);
+        store.set('clik-t' + id, JSON.stringify(d.messages.slice(-40)));
+      }).catch(() => {}));
+  };
+  (window.requestIdleCallback || (f => setTimeout(f, 600)))(go);
 }
 let toastT;
 function toast(msg) {
@@ -278,6 +306,7 @@ async function enter(user, pre, fresh) {
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
   refreshPush();
   try { await loadConvos(pre); } catch {}
+  warmUp();
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
   setActBadge(user.activity || 0);
@@ -2447,7 +2476,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.16-2';
+const VERSION = '2026.12.16-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
