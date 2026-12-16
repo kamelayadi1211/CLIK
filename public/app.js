@@ -2447,7 +2447,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.16-1';
+const VERSION = '2026.12.16-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

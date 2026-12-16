@@ -1403,3 +1403,12 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 :root[data-theme="y2k"] .ticker span{display:inline-block;animation:k-marquee 26s linear infinite}
 @keyframes k-marquee{from{transform:none}to{transform:translateX(-100%)}}
 @keyframes k-pop{from{opacity:0;transform:scale(.6) translateY(10px)}}
+
+/* ===== V24 : plus aucun effet — pas d'animation, pas de flou, pas de reflet ===== */
+*,*::before,*::after{animation-duration:.001ms!important;animation-delay:0s!important;animation-iteration-count:1!important;transition-duration:.001ms!important;transition-delay:0s!important;scroll-behavior:auto!important}
+*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+.ticker{display:none!important}
+:root[data-theme="y2k"] .bubble.me::after,:root[data-theme="y2k"] .send::after,:root[data-theme="y2k"] .chat-head #call-audio::after,:root[data-theme="y2k"] .chat-head #call-video::after{display:none!important}
+:root[data-theme="y2k"] body::before{background:linear-gradient(rgba(31,75,255,.07) 1px,transparent 1px) 0 0/28px 28px,linear-gradient(90deg,rgba(31,75,255,.07) 1px,transparent 1px) 0 0/28px 28px}
+.pulse-av::before,.pulse-av::after{display:none!important}
+:root[data-theme="y2k"] .btn-primary,:root[data-theme="y2k"] .btn-wide,:root[data-theme="y2k"] .btn-small.primary{text-shadow:none;box-shadow:none}
