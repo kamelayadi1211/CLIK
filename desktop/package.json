@@ -1,0 +1,14 @@
+{
+  "name": "clik-desktop",
+  "version": "0.2.0",
+  "description": "Clik pour PC",
+  "main": "main.js",
+  "author": "Clik",
+  "devDependencies": { "electron": "33.2.1", "electron-builder": "25.1.8" },
+  "build": {
+    "appId": "app.clik.desktop",
+    "productName": "Clik",
+    "files": ["main.js", "icon.png"],
+    "win": { "target": "portable", "icon": "icon.png", "artifactName": "Clik.exe" }
+  }
+}
