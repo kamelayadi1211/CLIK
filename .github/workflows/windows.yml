@@ -20,7 +20,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
-      - run: npx electron-builder --win portable --publish never -c.extraMetadata.version=0.2.${{ github.run_number }}
+      - run: npm version 0.2.${{ github.run_number }} --no-git-tag-version
+      - run: npx electron-builder --win portable --publish never
       - name: Publier
         shell: bash
         run: |
