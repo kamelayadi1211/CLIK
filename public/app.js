@@ -170,6 +170,23 @@ function warmUp() {
   (window.requestIdleCallback || (f => setTimeout(f, 600)))(go);
 }
 let toastT;
+/* vibrations (Android navigateur : navigator.vibrate ; apps iPhone/Android : plugin Haptics) */
+function buzz(kind) {
+  try {
+    if (store.get('clik-haptic') === 'off') return;
+    const H = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Haptics;
+    if (H) {
+      if (kind === 'tap') H.impact({ style: 'LIGHT' });
+      else if (kind === 'like') H.impact({ style: 'MEDIUM' });
+      else if (kind === 'msg') H.notification({ type: 'SUCCESS' });
+      else if (kind === 'ring') H.vibrate({ duration: 600 });
+      return;
+    }
+    if (!navigator.vibrate) return;
+    navigator.vibrate({ tap: 8, like: [12, 40, 18], msg: [20, 50, 20], ring: [500, 250, 500] }[kind] || 8);
+  } catch {}
+}
+document.addEventListener('click', e => { if (e.target.closest && e.target.closest('button, .row, .tabbar [data-tab], [role=button], .st, .pview-open')) buzz('tap'); }, true);
 function toast(msg) {
   const t = $('toast'); t.textContent = msg; t.hidden = false;
   clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3000);
@@ -646,7 +663,7 @@ function rowNode(m, prev) {
   const line = h('div', { class: 'mline' }, bubble);
   if (!m.deleted && !m.pending) {
     line.append(h('button', { class: 'more', 'aria-label': 'Actions', onclick: e => { e.stopPropagation(); selId = selId === m.id ? null : m.id; renderThread(true); } }, ic('dots', 16)));
-    row.ondblclick = () => react(m, '❤️');
+    row.ondblclick = () => { buzz('like'); react(m, '❤️'); };
   }
   if (q) row.append(q);
   row.append(line);
@@ -1601,12 +1618,12 @@ function tone(freqs, dur, vol = .06, when = 0) {
   g.connect(a.destination);
   freqs.forEach(f => { const o = a.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + dur + .02); });
 }
-function ping() { if (store.get('clik-sound') === 'off') return; tone([880], .12, .04); tone([1320], .14, .03, .09); }
+function ping() { buzz('msg'); if (store.get('clik-sound') === 'off') return; tone([880], .12, .04); tone([1320], .14, .03, .09); }
 let ringT;
 function startRing(incoming) {
   stopRing();
   const pattern = incoming ? () => { tone([660, 880], .35); tone([660, 880], .35, .06, .45); } : () => tone([440, 480], 1.2, .035);
-  pattern(); ringT = setInterval(pattern, incoming ? 2000 : 3000);
+  pattern(); if (incoming) buzz('ring'); ringT = setInterval(() => { pattern(); if (incoming) buzz('ring'); }, incoming ? 2000 : 3000);
 }
 function stopRing() { clearInterval(ringT); ringT = null; }
 
@@ -2326,7 +2343,7 @@ function reelNode(r) {
       .then(d => { r.liked = d.liked; r.likes = d.likes; paintLike(); })
       .catch(ex => { r.liked = before.liked; r.likes = before.likes; paintLike(); toast(ex.message); });
   };
-  likeBtn.onclick = e => { e.stopPropagation(); setLike(!r.liked); };
+  likeBtn.onclick = e => { e.stopPropagation(); buzz('like'); setLike(!r.liked); };
   const el = h('div', { class: 'reel' }, v,
     h('div', { class: 'rl-play' }, h('span', {}, ic('play', 30))));
   let tapT;
