@@ -12,10 +12,11 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Clik">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0b0b0f" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#d9e1ec">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;900&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=VT323&display=swap">
 <link rel="stylesheet" href="/app.css">
-<script>try{var t=localStorage.getItem('clik-theme');document.documentElement.dataset.theme=(t==='light'||t==='dark')?t:(t==='auto'?'':'dark');if(t==='auto')document.documentElement.removeAttribute('data-theme')}catch(e){}
+<script>try{var t=localStorage.getItem('clik-theme');if(localStorage.getItem('clik-theme-v')!=='3'){t='y2k';localStorage.setItem('clik-theme','y2k');localStorage.setItem('clik-theme-v','3')}document.documentElement.dataset.theme=(t==='light'||t==='dark'||t==='y2k')?t:(t==='auto'?'':'y2k');if(t==='auto')document.documentElement.removeAttribute('data-theme')}catch(e){}
 // on lance tout de suite les premières requêtes, sans attendre le reste de la page
 window.__me=fetch('/api/me').then(function(r){return r.ok?r.json():null}).catch(function(){return null});
 window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():null}).catch(function(){return null});</script>
@@ -110,6 +111,7 @@ window.__cv=fetch('/api/conversations').then(function(r){return r.ok?r.json():nu
       <input id="search" placeholder="Rechercher" autocomplete="off" spellcheck="false">
     </div>
     <div class="stories" id="stories" hidden></div>
+    <div class="ticker" aria-hidden="true"><span>✦ bienvenue sur clik ✦ messages, appels, vrais gens ✦ appuie deux fois sur un message pour un ❤ ✦</span></div>
     <div class="side-label mono" id="side-label">Discussions</div>
     <div class="list" id="list"></div>
   </aside>

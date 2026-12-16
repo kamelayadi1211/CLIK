@@ -1458,8 +1458,8 @@ function accentPicker() {
 }
 function renderSettings() {
   const pane = $('pane-settings');
-  const theme = store.get('clik-theme') || 'auto';
-  const seg = h('div', { class: 'seg' }, [['auto', 'Auto'], ['light', EN ? 'Light' : 'Clair'], ['dark', EN ? 'Dark' : 'Sombre']].map(([v, l]) =>
+  const theme = store.get('clik-theme') || 'y2k';
+  const seg = h('div', { class: 'seg' }, [['y2k', 'Y2K'], ['auto', 'Auto'], ['light', EN ? 'Light' : 'Clair'], ['dark', EN ? 'Dark' : 'Sombre']].map(([v, l]) =>
     h('button', { 'aria-pressed': String(theme === v), text: l, onclick: () => {
       store.set('clik-theme', v);
       if (v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
@@ -2447,7 +2447,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.15-6';
+const VERSION = '2026.12.16-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
