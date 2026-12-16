@@ -9,6 +9,7 @@
     "appId": "app.clik.desktop",
     "productName": "Clik",
     "files": ["main.js", "icon.png"],
-    "win": { "target": "portable", "icon": "icon.png", "artifactName": "Clik.exe" }
+    "win": { "target": ["nsis", "portable"], "icon": "icon.png", "artifactName": "Clik-${version}-${target}.exe" },
+    "nsis": { "oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true, "artifactName": "Clik-Setup.exe" }
   }
 }

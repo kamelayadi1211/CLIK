@@ -21,11 +21,12 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm version 0.2.${{ github.run_number }} --no-git-tag-version
-      - run: npx electron-builder --win portable --publish never
+      - run: npx electron-builder --win nsis portable --publish never
       - name: Publier
         shell: bash
         run: |
           gh release delete pc --yes --cleanup-tag 2>/dev/null || true
-          gh release create pc dist/Clik.exe --title "Clik pour PC 0.2.${{ github.run_number }}" --notes "Télécharge Clik.exe et double-clique." --target ${{ github.sha }}
+          mv dist/Clik-*-portable.exe dist/Clik.exe
+          gh release create pc dist/Clik-Setup.exe dist/Clik.exe --title "Clik pour PC 0.2.${{ github.run_number }}" --notes "Télécharge Clik.exe et double-clique." --target ${{ github.sha }}
         env:
           GH_TOKEN: ${{ github.token }}
