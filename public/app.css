@@ -1293,3 +1293,4 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 .peek-app{position:fixed!important;inset:0;z-index:1;height:auto!important;background:var(--bg);pointer-events:none;will-change:transform;overflow:hidden;box-shadow:calc(var(--sh,0) * 40px) 0 60px rgba(0,0,0,.35)}
 .peek-app .side,.peek-app .main{width:100%;height:100%}
 .app.noanim .pane,.app.noanim .side,.app.noanim .main{animation:none!important}
+.app.noanim:not(.peek-app){background:transparent!important}

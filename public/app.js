@@ -1518,7 +1518,7 @@ function renderSettings() {
       sRow({ icon: 'trash', color: TILE.red, title: 'Demander la suppression de mes données', sub: 'Supprime ton compte et tout ce qui s’y rattache', danger: true, onclick: deleteAccountModal }),
       ...(window.__admin ? [sRow({ icon: 'shield', color: TILE.purple, title: 'Espace staff', sub: 'Comptes, contenus, statistiques', onclick: () => { location.href = '/admin.html'; } })] : [])),
     h('div', { class: 's-group' },
-      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.0.1 beta · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
+      sRow({ icon: 'info', color: TILE.gray, title: 'Version', sub: 'Clik 0.02 beta · ' + VERSION, right: h('span', { class: 's-val', text: EN ? 'Check' : 'Chercher' }), onclick: checkUpdate }),
       sRow({ icon: 'logout', color: TILE.gray, title: 'Se déconnecter', danger: true, onclick: async () => { try { await disablePush(); await api('/api/logout', {}); } catch {} wipeLocal(); location.reload(); } })),
     h('p', { class: 'hint-box', style: 'text-align:center;padding-top:20px', text: 'Clik beta · messages, appels audio et vidéo' }));
   pane.replaceChildren(content);
@@ -2362,7 +2362,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     return document.querySelector('#pane-profile .icon-btn.back');
   };
   root.addEventListener('touchstart', e => {
-    if (isDesktop() || e.touches.length !== 1 || overlayOpen() || blocked(e.target)) { g = null; return; }
+    if (isDesktop() || e.touches.length !== 1 || overlayOpen() || blocked(e.target) || document.querySelector('.peek-app')) { g = null; return; }
     const t = e.touches[0];
     g = { x: t.clientX, y: t.clientY, dx: 0, mode: '', el: null, t: Date.now() };
   }, { passive: true });
@@ -2447,7 +2447,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.15-5';
+const VERSION = '2026.12.15-6';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
