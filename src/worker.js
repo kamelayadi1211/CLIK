@@ -378,11 +378,26 @@ async function api(req, env, url) {
   if (path === '/api/music') {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
     if (!q) return json({ results: [] });
-    try {
-      const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15`, { cf: { cacheTtl: 3600, cacheEverything: true } });
-      const d = await r.json();
-      return json({ results: (d.results || []).filter(x => x.previewUrl).map(x => ({ trackName: x.trackName, artistName: x.artistName, previewUrl: x.previewUrl, artworkUrl60: x.artworkUrl60, artworkUrl100: x.artworkUrl100 })) });
-    } catch { return json({ error: 'unavailable' }, 502); }
+    const UA = { 'User-Agent': 'Mozilla/5.0 (compatible; Clik/1.0)', Accept: 'application/json' };
+    const tries = [
+      async () => {
+        const r = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=music&entity=song&limit=15`, { headers: UA });
+        if (!r.ok) throw new Error('itunes ' + r.status);
+        const d = JSON.parse(await r.text());
+        return (d.results || []).filter(x => x.previewUrl).map(x => ({ trackName: x.trackName, artistName: x.artistName, previewUrl: x.previewUrl, artworkUrl100: x.artworkUrl100 }));
+      },
+      async () => {
+        const r = await fetch(`https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=15`, { headers: UA });
+        if (!r.ok) throw new Error('deezer ' + r.status);
+        const d = await r.json();
+        return (d.data || []).filter(x => x.preview).map(x => ({ trackName: x.title, artistName: x.artist?.name || '', previewUrl: x.preview, artworkUrl100: (x.album?.cover_medium || '').replace('250x250', '100x100') }));
+      }
+    ];
+    const why = [];
+    for (const t of tries) {
+      try { const results = await t(); if (results.length) return json({ results }); } catch (e) { why.push(String(e.message || e).slice(0, 60)); }
+    }
+    return why.length === tries.length ? json({ error: 'unavailable', why }, 502) : json({ results: [] });
   }
 
   if (path === '/api/config') {
