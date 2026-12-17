@@ -19,7 +19,8 @@ const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'imag
 const FILTERS = ['none', 'chrome', 'cyber', 'polaroid', 'noir', 'soft', 'vhs', 'candy'];
 const LAYER_TYPES = ['text', 'emoji', 'icon', 'img', 'meme', 'mention', 'place'];
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
-const USER_COLS = 'id, username, name, bio, avatar';
+const USER_COLS = 'id, username, name, bio, avatar, verified, vstyle, link';
+const VSTYLES = ['blue', 'gold', 'pink', 'lime', 'rainbow'];
 
 /* ---------- utilitaires ---------- */
 const json = (data, status = 200, headers = {}) =>
@@ -30,7 +31,7 @@ const enc = new TextEncoder();
 const b64 = u8 => btoa(String.fromCharCode(...u8));
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 const hex = u8 => [...u8].map(b => b.toString(16).padStart(2, '0')).join('');
-const publicUser = u => ({ id: u.id, username: u.username, name: u.name, avatar: u.avatar || null });
+const publicUser = u => ({ id: u.id, username: u.username, name: u.name, avatar: u.avatar || null, ...(u.verified ? { v: VSTYLES.includes(u.vstyle) ? u.vstyle : 'blue' } : {}) });
 const hub = env => env.HUB.get(env.HUB.idFromName('global'));
 
 function parseCookies(req) {
@@ -53,7 +54,7 @@ async function userFromRequest(env, req) {
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
   if (!r || r.suspended) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
@@ -104,6 +105,46 @@ async function limitDb(env, key, max, sec) {        // limite partagée (base de
   await env.DB.prepare('UPDATE rl SET n = n + 1 WHERE k = ?').bind(key).run();
   return r.n + 1 > max;
 }
+
+/* petit générateur de PDF (texte seulement, polices standard) pour « Télécharger mes données » */
+function pdfFromLines(items) {
+  const clean = t => String(t ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[–—]/g, '-').replace(/œ/g, 'oe').replace(/Œ/g, 'OE').replace(/€/g, 'EUR').replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
+  const esc = t => t.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+  const pages = [[]]; let y = 790;
+  for (const it of items) {
+    const size = it.s || 10, lh = size * 1.45, maxc = Math.floor(495 / (size * (it.b ? 0.56 : 0.5)));
+    let words = clean(it.t).split(' '), line = '';
+    const out = [];
+    for (const w of words) { if ((line + ' ' + w).trim().length > maxc) { out.push(line); line = w.slice(0, maxc); } else line = (line + ' ' + w).trim(); }
+    out.push(line);
+    if (it.gap) y -= it.gap;
+    for (const l of out) {
+      if (y < 60) { pages.push([]); y = 790; }
+      pages[pages.length - 1].push(`BT /${it.b ? 'F2' : 'F1'} ${size} Tf 50 ${y.toFixed(1)} Td (${esc(l)}) Tj ET`);
+      y -= lh;
+    }
+  }
+  const objs = [];
+  const add = body => { objs.push(body); return objs.length; };
+  add('<< /Type /Catalog /Pages 2 0 R >>');
+  add('PAGES');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const kids = [];
+  for (const pg of pages) {
+    const stream = pg.join('\n');
+    const c = add(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${c} 0 R >>`));
+  }
+  objs[1] = `<< /Type /Pages /Kids [${kids.map(k => k + ' 0 R').join(' ')}] /Count ${kids.length} >>`;
+  let out = '%PDF-1.4\n'; const offs = [];
+  objs.forEach((b, i) => { offs.push(out.length); out += `${i + 1} 0 obj\n${b}\nendobj\n`; });
+  const xr = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xr}\n%%EOF`;
+  const bytes = new Uint8Array(out.length); for (let i = 0; i < out.length; i++) bytes[i] = out.charCodeAt(i) & 255;
+  return bytes;
+}
+async function logAdmin(env, me, action, target, detail) { try { await env.DB.prepare('INSERT INTO admin_log(admin_id, admin_name, action, target, detail, created) VALUES (?,?,?,?,?,?)').bind(me.id, me.username, action, target || null, detail ? String(detail).slice(0, 200) : null, now()).run(); } catch {} }
 const isAdmin = (env, me) => !!me && (me.is_admin === 1 || String(env.ADMINS || '').toLowerCase().split(',').map(x => x.trim()).includes(me.username));
 
 // envoi d'un fichier par blocs (sans le charger en entier), avec « Range » pour la lecture vidéo/audio
@@ -442,17 +483,21 @@ async function api(req, env, url) {
   if (path === '/api/users') {
     const term = String(url.searchParams.get('q') || '').trim().replace(/^@/, '').replace(/[%_]/g, '');
     if (!term) return json({ users: [] });
-    const { results } = await db.prepare(`SELECT id, username, name, avatar FROM users
+    const { results } = await db.prepare(`SELECT id, username, name, avatar, verified, vstyle FROM users
       WHERE id != ?2 AND (username LIKE ?1 OR name LIKE ?3) AND ${NOT_BLOCKED('users.id')} ORDER BY username LIMIT 20`)
       .bind(term + '%', me.id, '%' + term + '%').all();
-    return json({ users: results });
+    return json({ users: results.map(publicUser) });
   }
   if (path === '/api/suggestions') {
-    const { results } = await db.prepare(`SELECT id, username, name, avatar FROM users
-      WHERE id != ?2 AND ${NOT_BLOCKED('users.id')}
+    // amis d'amis d'abord (le plus de relations en commun), puis les nouveaux
+    const { results } = await db.prepare(`SELECT id, username, name, avatar, verified, vstyle,
+        (SELECT COUNT(*) FROM follows f1 JOIN follows f2 ON f2.follower = f1.followee AND f2.followee = users.id
+          WHERE f1.follower = ?2 AND f1.pending = 0 AND f2.pending = 0) AS mutual
+      FROM users
+      WHERE id != ?2 AND suspended = 0 AND ${NOT_BLOCKED('users.id')}
         AND id NOT IN (SELECT followee FROM follows WHERE follower = ?2)
-      ORDER BY id DESC LIMIT 20`).bind(0, me.id).all();
-    return json({ users: results });
+      ORDER BY mutual DESC, id DESC LIMIT 20`).bind(0, me.id).all();
+    return json({ users: results.map(r => ({ ...publicUser(r), mutual: r.mutual })) });
   }
 
   /* ----- profils ----- */
@@ -474,7 +519,7 @@ async function api(req, env, url) {
     const rel = iFollow.results[0];
     const canSee = isMe || !p.private || (rel && !rel.x);
     return json({ profile: {
-      ...publicUser(p), bio: p.bio, created: p.created, isMe, private: !!p.private, locked: !canSee, status: statusOf(p),
+      ...publicUser(p), link: p.link || null, bio: p.bio, created: p.created, isMe, private: !!p.private, locked: !canSee, status: statusOf(p),
       followers: followers.results[0].n, following: following.results[0].n, posts: posts.results[0].n,
       isFollowing: !!rel && !rel.x, requested: !!rel && !!rel.x, followsYou: !!followsMe.results.length, blocked: !!iBlocked.results.length,
     }, posts: canSee ? list.results.map(r => ({ ...r, liked: !!r.liked, meta: parseMeta(r) })) : [] });
@@ -484,6 +529,13 @@ async function api(req, env, url) {
     const name = String(body.name ?? me.name).trim().slice(0, 40);
     const bio = String(body.bio ?? me.bio ?? '').trim().slice(0, 150);
     if (!name) return err('Ajoute ton nom.', 400, { field: 'name' });
+    let link = me.link || null;
+    if (body.link !== undefined) {
+      let l = String(body.link || '').trim().slice(0, 120);
+      if (l && !/^https?:\/\//i.test(l)) l = 'https://' + l;
+      if (l) { try { const u = new URL(l); if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.')) throw 0; l = u.href; } catch { return err('Ce lien n’est pas valide.', 400, { field: 'link' }); } }
+      link = l || null;
+    }
     let avatar = me.avatar || null;
     if (body.avatar === '' || body.avatar === null) avatar = null;
     else if (typeof body.avatar === 'string') {
@@ -492,9 +544,9 @@ async function api(req, env, url) {
       avatar = body.avatar;
     }
     if (me.avatar && me.avatar !== avatar) await hub(env).deleteMedia(me.avatar, me.id);
-    await db.prepare('UPDATE users SET name = ?, bio = ?, avatar = ? WHERE id = ?').bind(name, bio, avatar, me.id).run();
+    await db.prepare('UPDATE users SET name = ?, bio = ?, avatar = ?, link = ? WHERE id = ?').bind(name, bio, avatar, link, me.id).run();
     sessionCache.delete(me.token);
-    return json({ user: { id: me.id, username: me.username, name, avatar }, bio });
+    return json({ user: { id: me.id, username: me.username, name, avatar }, bio, link });
   }
 
   /* ----- abonnements ----- */
@@ -636,6 +688,46 @@ async function api(req, env, url) {
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
 
+  /* ----- sourdine, signalement, séries, annonces ----- */
+  if (path === '/api/mute' && req.method === 'POST') {
+    const id = Number(body.id); if (!id || id === me.id) return err('Impossible.');
+    await db.prepare(body.on ? 'INSERT OR IGNORE INTO mutes(user_id, peer_id) VALUES (?,?)' : 'DELETE FROM mutes WHERE user_id = ? AND peer_id = ?').bind(me.id, id).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/report' && req.method === 'POST') {
+    if (rate('rp:' + me.id, 10, 3600000)) return TOO_FAST();
+    const kind = ['user', 'post', 'reel', 'story', 'comment', 'message'].includes(body.kind) ? body.kind : null;
+    const id = Number(body.id), reason = String(body.reason || '').slice(0, 40), note = String(body.note || '').trim().slice(0, 400);
+    if (!kind || !id || !reason) return err('Signalement incomplet.');
+    const dup = await db.prepare("SELECT 1 FROM reports WHERE reporter = ? AND kind = ? AND target = ? AND status = 'open'").bind(me.id, kind, id).first();
+    if (!dup) await db.prepare('INSERT INTO reports(reporter, kind, target, reason, note, created) VALUES (?,?,?,?,?,?)').bind(me.id, kind, id, reason, note || null, now()).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/streaks') {
+    // jours de suite où vous vous êtes écrit tous les deux (jour = jour local, décalage fourni par l'appareil)
+    const off = Math.max(-840, Math.min(840, Number(url.searchParams.get('tz')) || 0)) * 60000;
+    const day = t => Math.floor((t - off) / 864e5), today = day(now());
+    const { results } = await db.prepare('SELECT sender, recipient, created FROM messages WHERE (sender = ?1 OR recipient = ?1) AND deleted = 0 AND created > ?2 ORDER BY created DESC LIMIT 8000').bind(me.id, now() - 120 * 864e5).all();
+    const per = new Map();
+    for (const r of results) {
+      const peer = r.sender === me.id ? r.recipient : r.sender, d = day(r.created);
+      let m = per.get(peer); if (!m) per.set(peer, m = new Map());
+      m.set(d, (m.get(d) || 0) | (r.sender === me.id ? 1 : 2));
+    }
+    const out = {};
+    for (const [peer, m] of per) {
+      let d = today, risk = false;
+      if (m.get(d) !== 3) { risk = true; d--; }
+      let n = 0; while (m.get(d) === 3) { n++; d--; }
+      if (n >= 2 || (n === 1 && !risk)) out[peer] = { n, risk };
+    }
+    return json({ streaks: out });
+  }
+  if (path === '/api/announcements') {
+    const a = await db.prepare('SELECT id, text, created FROM announcements WHERE created > ? ORDER BY id DESC LIMIT 1').bind(now() - 14 * 864e5).first();
+    return json({ announcement: a || null });
+  }
+
   /* ----- mes données (export) ----- */
   if (path === '/api/me/export') {
     if (rate('ex:' + me.id, 5, 3600000)) return TOO_FAST();
@@ -653,6 +745,23 @@ async function api(req, env, url) {
       blocked: await all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked WHERE b.blocker = ?', id),
       devices_notifications: (await db.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(id).first()).n,
     };
+    if (url.searchParams.get('format') === 'pdf') {
+      const d = x => x ? new Date(x).toLocaleDateString('fr-FR') : '-';
+      const L = [{ t: 'Clik - Mes données', s: 20, b: 1 }, { t: 'Exporté le ' + new Date().toLocaleString('fr-FR') + '. Ce document contient les informations que Clik conserve sur ton compte.', s: 10, gap: 4 }];
+      const H = t => L.push({ t, s: 14, b: 1, gap: 16 });
+      const R = t => L.push({ t, s: 10 });
+      H('Ton compte');
+      R('Nom : ' + u.name); R('Pseudo : @' + u.username); R('Bio : ' + (u.bio || '-')); R('E-mail : ' + (u.email || '-') + (u.email && !u.email_ok ? ' (non confirmé)' : '')); R('Compte privé : ' + (u.private ? 'oui' : 'non')); R('Année de naissance : ' + (u.birth_year || '-')); R('Compte créé le : ' + d(u.created)); R('Consentement donné le : ' + d(u.consent_at));
+      H('Abonnements'); R('Tu suis ' + data.following.length + ' personne(s) : ' + (data.following.map(x => '@' + x.username).join(', ') || '-')); R('Tes ' + data.followers.length + ' abonné(s) : ' + (data.followers.map(x => '@' + x.username).join(', ') || '-'));
+      if (data.blocked.length) R('Comptes bloqués : ' + data.blocked.map(x => '@' + x.username).join(', '));
+      H('Publications (' + data.posts.length + ')'); data.posts.slice(0, 300).forEach(x => R('- ' + d(x.created) + ' : ' + (x.caption || '(sans légende)')));
+      H('Reels (' + data.reels.length + ')'); data.reels.slice(0, 300).forEach(x => R('- ' + d(x.created) + ' : ' + (x.caption || '(sans légende)')));
+      H('Stories actives (' + data.stories.length + ')'); data.stories.slice(0, 100).forEach(x => R('- ' + d(x.created) + ' : ' + (x.caption || '(sans légende)')));
+      H('Commentaires (' + data.comments.length + ')'); data.comments.slice(0, 300).forEach(x => R('- ' + d(x.created) + ' : ' + x.body));
+      H('Messages (' + data.messages.length + ')'); data.messages.slice(0, 1500).forEach(x => R('- ' + d(x.created) + ' ' + x.from_user + ' -> ' + x.to_user + ' : ' + (x.kind === 'text' ? x.body : '[' + x.kind + ']')));
+      H('Appareils'); R(data.devices_notifications + ' appareil(s) avec notifications.');
+      return new Response(pdfFromLines(L), { headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="clik-mes-donnees.pdf"', 'cache-control': 'no-store' } });
+    }
     return new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="clik-mes-donnees.json"', 'cache-control': 'no-store' } });
   }
 
@@ -667,12 +776,27 @@ async function api(req, env, url) {
         totals: { users: await n('users'), messages: await n('messages'), posts: await n('posts'), reels: await n('reels'), stories: await n('stories'), comments: await n('comments'), follows: await n('follows'), suspended: (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE suspended = 1').first()).n },
         signups: await q("SELECT date(created/1000,'unixepoch') AS d, COUNT(*) AS n FROM users WHERE created > ? GROUP BY d ORDER BY d", t0),
         messagesPerDay: await q("SELECT date(created/1000,'unixepoch') AS d, COUNT(*) AS n FROM messages WHERE created > ? GROUP BY d ORDER BY d", t0),
+        postsPerDay: await q("SELECT date(created/1000,'unixepoch') AS d, COUNT(*) AS n FROM posts WHERE created > ? GROUP BY d ORDER BY d", t0),
+        reportsOpen: (await db.prepare("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'").first()).n,
+        verified: (await db.prepare('SELECT COUNT(*) AS n FROM users WHERE verified = 1').first()).n,
+        activeToday: (await db.prepare('SELECT COUNT(DISTINCT sender) AS n FROM messages WHERE created > ?').bind(now() - day).first()).n,
         online: 0,
       });
     }
+    if (path === '/api/admin/reports') {
+      const st = url.searchParams.get('status') === 'closed' ? "r.status != 'open'" : "r.status = 'open'";
+      const rows = await q(`SELECT r.id, r.kind, r.target, r.reason, r.note, r.created, r.status, ru.username AS reporter FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE ${st} ORDER BY r.id DESC LIMIT 80`);
+      for (const r of rows) {
+        const tb = { user: 'users', post: 'posts', reel: 'reels', story: 'stories', comment: 'comments' }[r.kind];
+        if (r.kind === 'user') r.who = (await db.prepare('SELECT username, name, suspended FROM users WHERE id = ?').bind(r.target).first()) || null;
+        else if (tb) r.item = (await db.prepare(`SELECT t.id, ${r.kind === 'comment' ? 't.body AS caption, NULL AS media' : 't.caption, t.media'}, u.username FROM ${tb} t JOIN users u ON u.id = t.user_id WHERE t.id = ?`).bind(r.target).first()) || null;
+      }
+      return json({ reports: rows });
+    }
+    if (path === '/api/admin/log') return json({ log: await q('SELECT id, admin_name, action, target, detail, created FROM admin_log ORDER BY id DESC LIMIT 100') });
     if (path === '/api/admin/users') {
       const term = String(url.searchParams.get('q') || '').trim().replace(/[%_]/g, '').slice(0, 40);
-      const rows = await q(`SELECT u.id, u.username, u.name, u.email, u.email_ok, u.created, u.suspended, u.is_admin, u.birth_year,
+      const rows = await q(`SELECT u.id, u.username, u.name, u.email, u.email_ok, u.created, u.suspended, u.is_admin, u.verified, u.vstyle, u.birth_year,
         (SELECT COUNT(*) FROM posts WHERE user_id = u.id) AS posts, (SELECT COUNT(*) FROM reels WHERE user_id = u.id) AS reels,
         (SELECT COUNT(*) FROM follows WHERE followee = u.id) AS followers, (SELECT COUNT(*) FROM messages WHERE sender = u.id) AS sent
         FROM users u WHERE (?1 = '' OR u.username LIKE '%' || ?1 || '%' OR u.name LIKE '%' || ?1 || '%' OR u.email LIKE '%' || ?1 || '%') ORDER BY u.id DESC LIMIT 100`, term);
@@ -683,14 +807,41 @@ async function api(req, env, url) {
       return json({ kind, items: await q(`SELECT c.id, c.media, c.caption, c.created, u.username FROM ${kind} c JOIN users u ON u.id = c.user_id ORDER BY c.id DESC LIMIT 60`) });
     }
     if (req.method === 'POST') {
+      if (path === '/api/admin/verify') {
+        const id = Number(body.id), st = VSTYLES.includes(body.style) ? body.style : null;
+        const t = await db.prepare('SELECT username FROM users WHERE id = ?').bind(id).first(); if (!t) return err('Introuvable.', 404);
+        await db.prepare('UPDATE users SET verified = ?, vstyle = ? WHERE id = ?').bind(st ? 1 : 0, st, id).run(); sessionCache.clear();
+        await logAdmin(env, me, st ? 'verify' : 'unverify', '@' + t.username, st);
+        return json({ ok: true });
+      }
+      if (path === '/api/admin/announce') {
+        const text = String(body.text || '').trim().slice(0, 300); if (!text) return err('Écris un message.');
+        await db.prepare('INSERT INTO announcements(text, admin_id, created) VALUES (?,?,?)').bind(text, me.id, now()).run();
+        await logAdmin(env, me, 'announce', null, text); return json({ ok: true });
+      }
+      if (path === '/api/admin/report-handle') {
+        const r = await db.prepare('SELECT * FROM reports WHERE id = ?').bind(Number(body.id)).first(); if (!r) return err('Introuvable.', 404);
+        const act = ['dismiss', 'remove', 'suspend', 'done'].includes(body.action) ? body.action : 'done';
+        if (act === 'remove' && ['post', 'reel', 'story'].includes(r.kind)) {
+          const tb = r.kind + 's', row = await db.prepare(`SELECT * FROM ${tb} WHERE id = ?`).bind(r.target).first();
+          if (row) { await dropMedia(env, row, row.user_id); await db.prepare(`DELETE FROM ${tb} WHERE id = ?`).bind(r.target).run(); }
+        } else if (act === 'remove' && r.kind === 'comment') await db.prepare('DELETE FROM comments WHERE id = ?').bind(r.target).run();
+        if (act === 'suspend') {
+          let uid = r.target;
+          if (r.kind !== 'user') { const tb = { post: 'posts', reel: 'reels', story: 'stories', comment: 'comments' }[r.kind]; uid = tb ? (await db.prepare(`SELECT user_id FROM ${tb} WHERE id = ?`).bind(r.target).first())?.user_id : 0; }
+          if (uid && uid !== me.id) { await db.batch([db.prepare('UPDATE users SET suspended = 1 WHERE id = ?').bind(uid), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid)]); sessionCache.clear(); }
+        }
+        await db.prepare("UPDATE reports SET status = ?, handled_by = ?, handled_at = ? WHERE id = ?").bind(act === 'dismiss' ? 'dismissed' : 'handled', me.id, now(), r.id).run();
+        await logAdmin(env, me, 'report-' + act, r.kind + '#' + r.target, r.reason); return json({ ok: true });
+      }
       if (path === '/api/admin/suspend') {
         const id = Number(body.id); if (id === me.id) return err('Tu ne peux pas te suspendre toi-même.');
         await db.batch([db.prepare('UPDATE users SET suspended = ? WHERE id = ?').bind(body.on ? 1 : 0, id), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id)]);
-        sessionCache.clear(); return json({ ok: true });
+        sessionCache.clear(); await logAdmin(env, me, body.on ? 'suspend' : 'unsuspend', '#' + id); return json({ ok: true });
       }
       if (path === '/api/admin/delete-user') {
         const id = Number(body.id); if (id === me.id) return err('Utilise « Supprimer mon compte » pour toi-même.');
-        await eraseUser(env, id); return json({ ok: true });
+        await logAdmin(env, me, 'delete-user', '#' + id); await eraseUser(env, id); return json({ ok: true });
       }
       if (path === '/api/admin/remove') {
         const kind = ['posts', 'reels', 'stories'].includes(body.kind) ? body.kind : null, id = Number(body.id);
@@ -699,11 +850,12 @@ async function api(req, env, url) {
         if (!r) return err('Introuvable.', 404);
         await dropMedia(env, r, r.user_id);
         await db.prepare(`DELETE FROM ${kind} WHERE id = ?`).bind(id).run();
+        await logAdmin(env, me, 'remove-' + kind, '#' + id);
         return json({ ok: true });
       }
       if (path === '/api/admin/role') {
         const id = Number(body.id); if (id === me.id) return err('Impossible sur ton propre compte.');
-        await db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').bind(body.on ? 1 : 0, id).run(); sessionCache.clear(); return json({ ok: true });
+        await db.prepare('UPDATE users SET is_admin = ? WHERE id = ?').bind(body.on ? 1 : 0, id).run(); sessionCache.clear(); await logAdmin(env, me, body.on ? 'make-staff' : 'remove-staff', '#' + id); return json({ ok: true });
       }
     }
     return err('Introuvable.', 404);
@@ -982,24 +1134,26 @@ async function api(req, env, url) {
       WITH p AS (
         SELECT CASE WHEN sender = ?1 THEN recipient ELSE sender END AS pid, MAX(id) AS last_id
         FROM messages WHERE sender = ?1 OR recipient = ?1 GROUP BY pid)
-      SELECT p.pid, u.username, u.name, u.avatar, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read, m.deleted,
+      SELECT p.pid, u.username, u.name, u.avatar, u.verified, u.vstyle, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read, m.deleted,
         (SELECT COUNT(*) FROM messages WHERE sender = p.pid AND recipient = ?1 AND read = 0 AND deleted = 0) AS unread
       FROM p JOIN users u ON u.id = p.pid JOIN messages m ON m.id = p.last_id
       ORDER BY p.last_id DESC`).bind(me.id).all();
     return json({
       conversations: results.map(r => ({
-        user: { id: r.pid, username: r.username, name: r.name, avatar: r.avatar },
+        user: publicUser({ id: r.pid, username: r.username, name: r.name, avatar: r.avatar, verified: r.verified, vstyle: r.vstyle }),
         last: { id: r.id, sender: r.sender, recipient: r.recipient, kind: r.kind, body: r.body, created: r.created, read: r.read, deleted: r.deleted },
         unread: r.unread,
       })),
+      muted: (await db.prepare('SELECT peer_id FROM mutes WHERE user_id = ?').bind(me.id).all()).results.map(x => x.peer_id),
     });
   }
 
   m = path.match(/^\/api\/messages\/(\d+)$/);
   if (m) {
     const other = Number(m[1]);
-    const user = await db.prepare('SELECT id, username, name, avatar FROM users WHERE id = ?').bind(other).first();
-    if (!user) return err('Utilisateur introuvable.', 404);
+    const user0 = await db.prepare('SELECT id, username, name, avatar, verified, vstyle FROM users WHERE id = ?').bind(other).first();
+    if (!user0) return err('Utilisateur introuvable.', 404);
+    const user = publicUser(user0);
     const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
     const [{ results }, upd, bl] = await db.batch([
       db.prepare(`SELECT * FROM messages
@@ -1340,7 +1494,7 @@ export class Hub extends DurableObject {
         }
         const msg = await this.saveMessage(me.id, to, kind, body, ref);
         ack({ ok: true, id: msg.id });
-        await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : '🎤 Message vocal', tag: 'msg-' + me.id });
+        if (!(await this.env.DB.prepare('SELECT 1 FROM mutes WHERE user_id = ? AND peer_id = ?').bind(to, me.id).first())) await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : '🎤 Message vocal', tag: 'msg-' + me.id });
         return;
       }
       case 'vis': ws.serializeAttachment({ ...ws.deserializeAttachment(), vis: !!d.v }); return;

@@ -52,6 +52,12 @@ const ICONS = {
   msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   block: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  flag: '<path d="M5 21V4m0 0h11l-2 4 2 4H5"/>',
+  qr: '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM20 14v3M14 20h3M20 20h0"/>',
+  bellx: '<path d="M6 8a6 6 0 0 1 9.5-4.9M18 8c0 4 1 6 2 7.5M3 17s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0M3 3l18 18"/>',
+  more: '<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>',
+  keyboard: '<rect x="2" y="6" width="20" height="12" rx="3"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
   heart: '<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>',
   gear: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
   vol: '<path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/>',
@@ -102,7 +108,7 @@ const colorFor = u => { let n = 0; for (const ch of u) n = (n * 31 + ch.charCode
 const initials = name => name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
 const mu = id => '/api/media/' + id;
 function avatar(user, size = 46, withStatus = true) {
-  const el = h('div', { class: 'av' + (withStatus && online.has(user.id) ? ' online' : ''), style: `--s:${size}px;background:${colorFor(user.username)}`, 'data-uid': user.id });
+  const el = h('div', { class: 'av' + (user.v ? ' vf vf-' + user.v : '') + (withStatus && online.has(user.id) ? ' online' : ''), style: `--s:${size}px;background:${colorFor(user.username)}`, 'data-uid': user.id });
   el.append(initials(user.name));
   if (user.avatar) el.append(h('img', { src: mu(user.avatar), alt: '', onerror: e => e.target.remove() }));
   if (withStatus) el.append(h('span', { class: 'on' }));
@@ -201,6 +207,11 @@ let discoverUser = null;    // profil ouvert dans « Découvrir »
 let selId = null;           // message dont la barre d'actions est ouverte
 const online = new Set();
 const convos = new Map();   // id -> { user, last, unread }
+let mutedSet = new Set(), streaks = {};
+const VB_SVG = '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M12 1.8l2.5 2.1 3.2-.4 1.1 3 2.8 1.7-1 3.1 1 3.1-2.8 1.7-1.1 3-3.2-.4L12 22.2l-2.5-2.1-3.2.4-1.1-3-2.8-1.7 1-3.1-1-3.1 2.8-1.7 1.1-3 3.2.4z" fill="currentColor"/><path d="m8.2 12.2 2.6 2.6 5-5.2" stroke="#fff" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function vb(u) { if (!u || !u.v) return null; const e = h('span', { class: 'vb vb-' + u.v, title: EN ? 'Verified account' : 'Compte vérifié', 'aria-label': EN ? 'Verified' : 'Vérifié' }); e.innerHTML = VB_SVG; return e; }
+function streakEl(id) { const s = streaks[id]; return s ? h('span', { class: 'streak' + (s.risk ? ' risk' : ''), title: (EN ? 'Streak: ' : 'Série : ') + s.n + (EN ? ' days' : ' jours') + (s.risk ? (EN ? ' — write today to keep it!' : ' — écris aujourd’hui pour la garder !') : ''), text: '🔥' + s.n }) : null; }
+async function loadStreaks() { try { streaks = (await api('/api/streaks?tz=' + new Date().getTimezoneOffset())).streaks || {}; renderList(); if (chatId) renderPeerStatus(); } catch {} }
 const threads = new Map();  // id -> [messages]
 const hasMore = new Map();
 const iBlocked = new Map(); // id -> true si je l'ai bloqué
@@ -323,10 +334,11 @@ async function enter(user, pre, fresh) {
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
   refreshPush();
   try { await loadConvos(pre); } catch {}
-  warmUp();
+  warmUp(); loadStreaks();
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
   setActBadge(user.activity || 0);
+  checkAnnouncement(); openPendingProfile();
   if (fresh) setTimeout(() => emailModal(true), 700);
   if (!store.get('clik-onboarded')) setTimeout(() => { if (!document.querySelector('.pg')) permissionsPage(true); }, fresh ? 1500 : 900);
 }
@@ -456,7 +468,8 @@ function refreshPresence() {
 
 /* ================= LISTE DES DISCUSSIONS ================= */
 async function loadConvos(pre) {
-  const { conversations } = pre || await api('/api/conversations');
+  const { conversations, muted } = pre || await api('/api/conversations');
+  mutedSet = new Set(muted || []);
   convos.clear();
   conversations.forEach(c => convos.set(c.user.id, c));
 }
@@ -490,7 +503,7 @@ function renderList() {
     list.replaceChildren(...items.map(c => h('button', { class: 'row', 'aria-current': String(chatId === c.user.id), onclick: () => openChat(c.user.id) },
       avatar(c.user),
       h('div', { class: 'row-main' },
-        h('div', { class: 'row-top' }, h('span', { class: 'row-name', text: c.user.name }), pinnedChat(c.user.id) ? h('span', { class: 'row-pin', 'aria-label': 'Épinglée' }, ic('pin', 13)) : null, c.last ? h('span', { class: 'row-time', text: fmtShort(c.last.created) }) : null),
+        h('div', { class: 'row-top' }, h('span', { class: 'row-name' }, c.user.name, vb(c.user), streakEl(c.user.id)), pinnedChat(c.user.id) ? h('span', { class: 'row-pin', 'aria-label': 'Épinglée' }, ic('pin', 13)) : null, c.last ? h('span', { class: 'row-time', text: fmtShort(c.last.created) }) : null),
         h('div', { class: 'row-sub' + (c.unread ? ' strong' : ''), text: previewOf(c) })),
       c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null)));
   }
@@ -512,7 +525,7 @@ async function renderDiscover(q) {
 function personRow(u, onClick) {
   return h('div', { class: 'prow click', role: 'button', tabindex: '0', onpointerdown: () => prefetchProfile(u.username), onclick: () => (onClick ? onClick(u) : (discoverUser = u.username, openProfile(u.username, null, u))),
     onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } },
-    avatar(u), h('div', { class: 'row-main' }, h('div', { class: 'row-name', text: u.name }), h('div', { class: 'row-sub', text: '@' + u.username })));
+    avatar(u), h('div', { class: 'row-main' }, h('div', { class: 'row-name' }, u.name, vb(u)), h('div', { class: 'row-sub', text: '@' + u.username + (u.mutual ? (EN ? ' · ' + u.mutual + ' mutual' : ' · ' + u.mutual + ' en commun') : '') })));
 }
 $('search').addEventListener('input', e => {
   if (tab === 'messages') return renderList();
@@ -557,7 +570,7 @@ $('unblock-inline').onclick = async () => {
 };
 
 function renderPeer(user) {
-  $('peer').replaceChildren(avatar(user, 40), h('div', {}, h('b', { text: user.name }), h('span', { class: 'mono', id: 'peer-status' })));
+  $('peer').replaceChildren(avatar(user, 40), h('div', {}, h('b', {}, user.name, vb(user), streakEl(user.id)), h('span', { class: 'mono', id: 'peer-status' })));
   renderPeerStatus();
 }
 function renderPeerStatus() {
@@ -751,7 +764,9 @@ function appendMessage(m) {
   if (nearBottom || m.sender === me.id) box.scrollTop = box.scrollHeight;
 }
 
+let streakT;
 function onMessage(m) {
+  clearTimeout(streakT); if (m.kind !== 'call') streakT = setTimeout(loadStreaks, 2500);
   const mine = m.sender === me.id;
   const pid = mine ? m.recipient : m.sender;
   const other = mine ? m.to : m.from;
@@ -773,7 +788,7 @@ function onMessage(m) {
   if (chatId === pid && !document.hidden) { if (!mine) socket.emit('msg:read', { from: pid }); }
   else if (!mine) {
     c.unread = (c.unread || 0) + 1;
-    if (m.kind !== 'call') { ping(); notify(other, previewOf({ last: clean })); }
+    if (m.kind !== 'call' && !mutedSet.has(pid)) { ping(); notify(other, previewOf({ last: clean })); }
   }
   if (tab === 'messages') renderList(); else updateBadges();
 }
@@ -1095,21 +1110,23 @@ function renderProfile(p, posts) {
       statBtn(p.followers, EN ? (p.followers === 1 ? 'Follower' : 'Followers') : (p.followers > 1 ? 'Abonnés' : 'Abonné'), () => showFollows(p, 'followers')),
       statBtn(p.following, 'Abonnements', () => showFollows(p, 'following'))));
   const ident = h('div', { class: 'pf-id' },
-    h('h1', { class: 'pf-name', text: p.name }),
+    h('h1', { class: 'pf-name' }, p.name, vb(p)),
     h('div', { class: 'pf-user' }, h('span', { text: '@' + p.username }), ...rel),
     p.bio ? h('p', { class: 'pf-bio', text: p.bio }) : (p.isMe ? h('p', { class: 'pf-bio muted', text: 'Ajoute une bio pour te présenter.' }) : null),
+    p.link ? h('a', { class: 'pf-link', href: p.link, target: '_blank', rel: 'noopener noreferrer nofollow ugc' }, ic('link', 14), h('span', { text: p.link.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '') })) : null,
     statusChip(p));
   const actions = h('div', { class: 'pf-actions' });
   if (p.isMe) {
     actions.append(h('button', { class: 'btn-small primary grow', text: 'Modifier le profil', onclick: () => editProfile(p) }),
-      h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => openStudio('post') }));
+      h('button', { class: 'btn-small grow', text: 'Nouvelle publication', onclick: () => openStudio('post') }),
+      h('button', { class: 'icon-btn', 'aria-label': 'QR code', title: 'QR code', onclick: () => qrModal(p) }, ic('qr')));
   } else if (p.blocked) {
     actions.append(h('button', { class: 'btn-small primary grow', text: 'Débloquer', onclick: async () => { await api('/api/unblock', { id: p.id }); iBlocked.set(p.id, false); toast('Débloqué'); refreshProfile(p.username); } }));
   } else {
     actions.append(
       h('button', { class: 'btn-small grow ' + ((p.isFollowing || p.requested) ? '' : 'blue'), text: p.isFollowing ? 'Abonné' : p.requested ? 'Demande envoyée' : (p.followsYou ? 'Suivre en retour' : 'Suivre'), onclick: () => toggleFollow(p) }),
       h('button', { class: 'btn-small grow primary', text: 'Message', onclick: () => openChat(p.id, p) }),
-      h('button', { class: 'icon-btn', 'aria-label': 'Bloquer', title: 'Bloquer', onclick: () => blockUser(p) }, ic('block')));
+      h('button', { class: 'icon-btn', 'aria-label': EN ? 'More' : 'Plus', title: EN ? 'More' : 'Plus', onclick: () => profileMenu(p) }, ic('more')));
   }
   const grid = p.locked ? h('div', { class: 'p-locked' }, h('b', { text: 'Ce compte est privé' }), h('span', { text: 'Abonne-toi pour voir ses publications.' })) : posts.length
     ? h('div', { class: 'posts' }, posts.map((po, i) => h('button', { 'aria-label': 'Ouvrir la publication', onclick: () => openPost(p, posts, i) }, thumb(po), po.pinned ? h('span', { class: 'pin-badge' }, ic('pin', 13)) : null)))
@@ -1144,6 +1161,7 @@ function statusChip(p) {
 function statusModal(p, st) {
   let music = st?.music || null, prev = null;
   const text = h('input', { value: st?.text || '', maxlength: 60, placeholder: 'À quoi tu penses ?' });
+  const presets = h('div', { class: 'st-presets' }, ...[['🔴 Occupé', '🔴 Busy'], ['✈️ En voyage', '✈️ Traveling'], ['💼 Au travail', '💼 Working'], ['📚 J’étudie', '📚 Studying'], ['🎧 Chill', '🎧 Chilling'], ['😴 Dors', '😴 Sleeping']].map(([fr, en]) => h('button', { type: 'button', class: 'rp-opt', text: EN ? en : fr, onclick: () => { text.value = EN ? en : fr; text.focus(); } })));
   const chosen = h('div', { class: 'st-chosen' });
   const paintChosen = () => chosen.replaceChildren(...(music ? [h('span', { class: 'pill blue', text: '♪ ' + music.title }), h('button', { class: 'btn-small', text: 'Retirer', onclick: () => { music = null; paintChosen(); } })] : []));
   paintChosen();
@@ -1171,7 +1189,7 @@ function statusModal(p, st) {
     } catch (ex) { toast(ex.message); save.disabled = false; }
   };
   openModal(h('h3', { text: 'Ton statut' }), h('p', { class: 'm-text', text: 'Un mot, une humeur, une chanson. Il disparaît au bout de 24 h.' }),
-    field('Texte', text), chosen, field('Ajouter une chanson', q), res,
+    field('Texte', text), presets, chosen, field('Ajouter une chanson', q), res,
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
 }
 let savedCache = null;
@@ -1201,6 +1219,37 @@ function thumb(po) {
   }
   return t;
 }
+
+function profileMenu(p) {
+  const muted = mutedSet.has(p.id);
+  const item = (icon, label, fn, danger) => h('button', { class: 'menu-item' + (danger ? ' danger' : ''), onclick: () => { closeModal(); fn(); } }, ic(icon, 20), h('span', { text: label }));
+  openModal(h('h3', { text: p.name }), h('div', { class: 'menu-list' },
+    item(muted ? 'bell' : 'bellx', muted ? (EN ? 'Turn notifications back on' : 'Réactiver les notifications') : (EN ? 'Mute notifications' : 'Mettre en sourdine'), async () => {
+      try { await api('/api/mute', { id: p.id, on: !muted }); muted ? mutedSet.delete(p.id) : mutedSet.add(p.id); toast(muted ? (EN ? 'Unmuted' : 'Sourdine retirée') : (EN ? 'Muted' : 'En sourdine')); } catch (ex) { toast(ex.message); } }),
+    item('qr', EN ? 'QR code' : 'QR code du profil', () => qrModal(p)),
+    item('flag', EN ? 'Report' : 'Signaler', () => reportModal('user', p.id, p.name)),
+    item('block', EN ? 'Block' : 'Bloquer', () => blockUser(p), true)),
+    h('div', { class: 'modal-actions', style: 'margin-top:10px' }, h('button', { class: 'btn-small', text: EN ? 'Close' : 'Fermer', onclick: closeModal })));
+}
+const REPORT_REASONS = [['spam', 'Spam ou arnaque', 'Spam or scam'], ['harcelement', 'Harcèlement ou haine', 'Harassment or hate'], ['sexuel', 'Nudité ou contenu sexuel', 'Nudity or sexual content'], ['violence', 'Violence ou danger', 'Violence or danger'], ['faux', 'Faux compte ou usurpation', 'Fake account or impersonation'], ['mineur', 'Enfant en danger', 'Child safety'], ['autre', 'Autre', 'Other']];
+function reportModal(kind, id, label) {
+  let chosen = null;
+  const note = h('textarea', { maxlength: 400, rows: 2, placeholder: EN ? 'Add details (optional)' : 'Ajoute des détails (facultatif)' });
+  const send = h('button', { class: 'btn-small primary', text: EN ? 'Send report' : 'Envoyer', disabled: true });
+  const opts = REPORT_REASONS.map(([k, fr, en]) => h('button', { class: 'rp-opt', onclick: e => { chosen = k; opts.forEach(o => o.classList.remove('on')); e.currentTarget.classList.add('on'); send.disabled = false; } }, EN ? en : fr));
+  send.onclick = async () => { send.disabled = true; try { await api('/api/report', { kind, id, reason: chosen, note: note.value }); closeModal(); toast(EN ? 'Thanks, our team will look at it' : 'Merci, l’équipe va regarder ça'); } catch (ex) { toast(ex.message); send.disabled = false; } };
+  openModal(h('h3', { text: (EN ? 'Report ' : 'Signaler ') + (label || '') }), h('p', { class: 'hint', text: EN ? 'Why are you reporting this? The person will not know.' : 'Pourquoi signales-tu ça ? La personne ne le saura pas.' }), h('div', { class: 'rp-list' }, opts), note,
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), send));
+}
+function qrModal(p) {
+  const link = location.origin + '/?u=' + p.username;
+  const box = h('div', { class: 'qr-box' });
+  try { const q = qrcode(0, 'M'); q.addData(link); q.make(); box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); } catch { box.textContent = link; }
+  openModal(h('h3', { text: '@' + p.username }), box, h('p', { class: 'hint', style: 'text-align:center', text: EN ? 'Scan with a phone camera to open this profile.' : 'Scanne avec l’appareil photo d’un téléphone pour ouvrir ce profil.' }),
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Copy link' : 'Copier le lien', onclick: async () => { try { await navigator.clipboard.writeText(link); toast(EN ? 'Link copied' : 'Lien copié'); } catch { toast(link); } } }),
+      navigator.share ? h('button', { class: 'btn-small primary', text: EN ? 'Share' : 'Partager', onclick: () => navigator.share({ title: 'Clik', url: link }).catch(() => {}) }) : null,
+      h('button', { class: 'btn-small', text: EN ? 'Close' : 'Fermer', onclick: closeModal })));
+}
 async function toggleFollow(p) {
   try {
     await api(p.isFollowing || p.requested ? '/api/unfollow' : '/api/follow', { id: p.id });
@@ -1228,6 +1277,7 @@ function editProfile(p) {
   const bio = h('textarea', { maxlength: 150, id: 'ed-bio', placeholder: 'Quelques mots sur toi', rows: 3 }); bio.value = p.bio || '';
   const count = h('small', { class: 'ep-count', text: `${bio.value.length}/150` });
   bio.oninput = () => { count.textContent = `${bio.value.length}/150`; };
+  const link = h('input', { value: p.link || '', maxlength: 120, id: 'ed-link', placeholder: 'https://…', type: 'text', inputmode: 'url', autocomplete: 'off', autocapitalize: 'off' });
   const err = h('p', { class: 'form-error', hidden: true });
   const save = h('button', { class: 'pg-act strong', text: 'Terminé' });
   const pg = openPage('Modifier le profil', { left: h('button', { class: 'pg-act', text: 'Annuler', onclick: () => pg.close() }), right: save });
@@ -1244,10 +1294,10 @@ function editProfile(p) {
   save.onclick = async () => {
     save.disabled = true; err.hidden = true;
     try {
-      const body = { name: name.value, bio: bio.value };
+      const body = { name: name.value, bio: bio.value, link: link.value };
       if (newAvatar !== undefined) body.avatar = newAvatar;
       const r = await api('/api/profile', body);
-      me = { ...me, ...r.user, bio: r.bio }; profCache.delete(me.username); refreshMeIcon(); pg.close(); openProfile(me.username);
+      me = { ...me, ...r.user, bio: r.bio, link: r.link }; profCache.delete(me.username); refreshMeIcon(); pg.close(); openProfile(me.username);
       if (tab === 'settings') renderSettings();
     } catch (ex) { err.textContent = ex.message; err.hidden = false; save.disabled = false; }
   };
@@ -1259,6 +1309,8 @@ function editProfile(p) {
       h('div', { class: 'ep-row' }, h('span', { text: 'Pseudo' }), h('span', { class: 'ep-fixed', text: '@' + p.username }))),
     h('div', { class: 's-label', text: 'Bio' }),
     h('div', { class: 's-group ep-bio' }, bio, count),
+    h('div', { class: 's-label', text: EN ? 'Link' : 'Lien' }),
+    h('div', { class: 's-group ep-group' }, h('label', { class: 'ep-row' }, h('span', { text: EN ? 'Website' : 'Site' }), link)),
     h('div', { class: 's-label', text: 'Statut' }),
     h('div', { class: 's-group' }, sRow({ icon: 'sparkle', color: TILE.purple, title: p.status ? 'Modifier mon statut' : 'Ajouter un statut', sub: p.status ? (p.status.text || p.status.music?.title) : 'Un mot ou une chanson, pendant 24 h', onclick: () => { pg.close(); statusModal(p, p.status); } })),
     err);
@@ -1559,7 +1611,8 @@ function renderSettings() {
       sRow({ icon: 'info', color: TILE.gray, title: 'Remboursements', sub: 'Clik est gratuit : aucun paiement', onclick: () => openLegal('refunds') }),
       sRow({ icon: 'info', color: TILE.gray, title: 'Cookies et stockage', right: h('span', { class: 's-val', text: consent() === 'all' ? 'Tout' : consent() === 'essential' ? 'Essentiel' : '—' }), onclick: () => { showConsent(true); } })),
     h('div', { class: 's-group' },
-      sRow({ icon: 'download', color: TILE.blue, title: 'Télécharger mes données', sub: 'Un fichier avec tout ce que Clik garde sur toi', onclick: exportData }),
+      sRow({ icon: 'download', color: TILE.blue, title: 'Télécharger mes données', sub: 'Un fichier avec tout ce que Clik garde sur toi', onclick: exportChoice }),
+      isDesktop() ? sRow({ icon: 'keyboard', color: TILE.gray, title: EN ? 'Keyboard shortcuts' : 'Raccourcis clavier', sub: 'Ctrl + K, Échap…', onclick: shortcutsModal }) : null,
       sRow({ icon: 'trash', color: TILE.red, title: 'Demander la suppression de mes données', sub: 'Supprime ton compte et tout ce qui s’y rattache', danger: true, onclick: deleteAccountModal }),
       ...(window.__admin ? [sRow({ icon: 'shield', color: TILE.purple, title: 'Espace staff', sub: 'Comptes, contenus, statistiques', onclick: () => { location.href = '/admin.html'; } })] : [])),
     h('div', { class: 's-group' },
@@ -1569,11 +1622,15 @@ function renderSettings() {
   pane.replaceChildren(content);
 }
 const openLegal = sec => { location.href = '/legal.html#' + sec; };
-async function exportData() {
+function exportChoice() {
+  openModal(h('h3', { text: EN ? 'Download my data' : 'Télécharger mes données' }), h('p', { class: 'hint', text: EN ? 'PDF is easy to read. JSON is complete and can be imported elsewhere.' : 'Le PDF est facile à lire. Le JSON est complet et peut être réutilisé ailleurs.' }),
+    h('div', { class: 'modal-actions col' }, h('button', { class: 'btn-small primary', text: 'PDF (lisible)', onclick: () => { closeModal(); exportData('pdf'); } }), h('button', { class: 'btn-small', text: 'JSON (complet)', onclick: () => { closeModal(); exportData('json'); } }), h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal })));
+}
+async function exportData(fmt = 'json') {
   try {
-    const r = await fetch('/api/me/export'); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
+    const r = await fetch('/api/me/export' + (fmt === 'pdf' ? '?format=pdf' : '')); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'Erreur');
     const blob = await r.blob(), a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = 'clik-mes-donnees.json'; document.body.append(a); a.click(); a.remove();
+    a.href = URL.createObjectURL(blob); a.download = fmt === 'pdf' ? 'clik-mes-donnees.pdf' : 'clik-mes-donnees.json'; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(EN ? 'Your data was downloaded' : 'Tes données sont téléchargées');
   } catch (e) { toast(e.message || 'Erreur'); }
 }
@@ -1616,6 +1673,37 @@ function tone(freqs, dur, vol = .06, when = 0) {
   g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .02); g.gain.linearRampToValueAtTime(0, t + dur);
   g.connect(a.destination);
   freqs.forEach(f => { const o = a.createOscillator(); o.type = 'sine'; o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + dur + .02); });
+}
+async function checkAnnouncement() {
+  try {
+    const { announcement: a } = await api('/api/announcements');
+    if (!a || Number(store.get('clik-ann') || 0) >= a.id) return;
+    setTimeout(() => openModal(h('h3', { text: '📣 ' + (EN ? 'Announcement' : 'Annonce') }), h('p', { class: 'ann-text', text: a.text }),
+      h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small primary', text: 'OK', onclick: () => { store.set('clik-ann', String(a.id)); closeModal(); } }))), 1500);
+  } catch {}
+}
+// lien de profil (QR code ou partage) : /?u=pseudo
+try { const u0 = new URLSearchParams(location.search).get('u'); if (u0 && /^[a-z0-9._]{3,20}$/i.test(u0)) { store.set('clik-pending-u', u0); history.replaceState(null, '', location.pathname); } } catch {}
+function openPendingProfile() { const u = store.get('clik-pending-u'); if (!u) return; store.set('clik-pending-u', ''); setTimeout(() => openProfile(u), 600); }
+/* raccourcis clavier (PC) */
+document.addEventListener('keydown', e => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (tab !== 'messages' && tab !== 'discover') setTab('messages'); $('search').focus(); $('search').select(); return; }
+  if (e.altKey && /^[1-5]$/.test(e.key)) { const b = document.querySelectorAll('#tabbar button')[Number(e.key) - 1]; if (b) { e.preventDefault(); b.click(); } return; }
+  if (e.key === '/' && !typing) { e.preventDefault(); $('search').focus(); return; }
+  if (e.key === 'Escape') {
+    if (document.querySelector('#modal:not([hidden])')) { closeModal(); return; }
+    if (typing) { document.activeElement.blur(); return; }
+    const pg = document.querySelector('.pg'); if (pg) { pg.querySelector('.pg-act')?.click(); return; }
+    if (chatId && isDesktop()) $('back').click();
+  }
+});
+function shortcutsModal() {
+  const k = (a, b) => h('div', { class: 'kb-row' }, h('kbd', { text: a }), h('span', { text: b }));
+  openModal(h('h3', { text: EN ? 'Keyboard shortcuts' : 'Raccourcis clavier' }), h('div', { class: 'kb-list' },
+    k('Ctrl + K', EN ? 'Search' : 'Chercher'), k('/', EN ? 'Search' : 'Chercher'), k('Échap', EN ? 'Close / go back' : 'Fermer / revenir'),
+    k('Alt + 1…5', EN ? 'Switch tab' : 'Changer d’onglet'), k('Entrée', EN ? 'Send message' : 'Envoyer le message')),
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Close' : 'Fermer', onclick: closeModal })));
 }
 function ping() { buzz('msg'); if (store.get('clik-sound') === 'off') return; tone([880], .12, .04); tone([1320], .14, .03, .09); }
 let ringT;
@@ -2188,7 +2276,7 @@ function showPost() {
   const paintSv = () => { sv.className = 'pv-like pv-save' + (po.saved ? ' on' : ''); sv.replaceChildren(ic('bookmark', 20), h('span', { text: po.saved ? (EN ? 'Saved' : 'Enregistré') : (EN ? 'Save' : 'Enregistrer') })); };
   paintSv();
   sv.onclick = () => { const want = !po.saved; po.saved = want ? 1 : 0; paintSv(); api('/api/posts/save', { id: po.id, on: want }).then(() => { savedCache = null; if (want) toast(EN ? 'Saved to your profile' : 'Enregistré dans ton profil'); }).catch(ex => { po.saved = want ? 0 : 1; paintSv(); toast(ex.message); }); };
-  foot.push(h('div', { class: 'pv-actions' }, lk, cb, sv));
+  foot.push(h('div', { class: 'pv-actions' }, lk, cb, sv, (p && !p.isMe) || (po.author && po.author.id !== me.id) ? h('button', { class: 'pv-like', 'aria-label': EN ? 'Report' : 'Signaler', onclick: () => reportModal('post', po.id, EN ? 'this post' : 'cette publication') }, ic('flag', 20)) : null));
   if (hasSound) { foot.push(musicChip(meta.music, 'spin')); startMusic(meta.music); }
   $('pview-foot').replaceChildren(...foot);
   $('pview-prev').hidden = i === 0; $('pview-next').hidden = i === list.length - 1;
@@ -2492,7 +2580,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.17-2';
+const VERSION = '2026.12.17-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
