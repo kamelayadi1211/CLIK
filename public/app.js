@@ -271,7 +271,7 @@ $('auth-form').onsubmit = async e => {
   try {
     if (mode === 'forgot') {
       const ident = $('in-username').value.trim();
-      const r = await api('/api/password/forgot', { identifier: ident });
+      const r = await api('/api/password/forgot', { identifier: ident, lang: EN ? 'en' : 'fr' });
       resetFor = ident;
       setMode('reset');
       $('auth-info').textContent = r.hint ? `Code envoyé à ${r.hint}. Pense à regarder tes spams.` : 'Si ce compte a un e-mail confirmé, un code vient d’être envoyé.';
@@ -1028,7 +1028,7 @@ function emailModal(fresh) {
     status.hidden = true; go.disabled = true;
     try {
       const v = email.value.trim();
-      const r = await api('/api/email/request', { email: v });
+      const r = await api('/api/email/request', { email: v, lang: EN ? 'en' : 'fr' });
       me.pendingEmail = v;
       openModal(step2(v, r.debugCode ? 'Mode test, code : ' + r.debugCode : ''));
     } catch (ex) { fail(ex.message); } finally { go.disabled = false; }
@@ -2581,7 +2581,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.18-4';
+const VERSION = '2026.12.18-5';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

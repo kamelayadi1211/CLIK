@@ -254,20 +254,24 @@ async function sendMail(env, to, subject, text) {
   } catch { return { ok: false }; }
 }
 // crée un code à 6 chiffres (1 par minute max), l'envoie, renvoie { error } ou { ok }
-async function issueCode(env, user, email, purpose) {
+async function issueCode(env, user, email, purpose, lang) {
   const last = await env.DB.prepare('SELECT created FROM codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1').bind(user.id, purpose).first();
-  if (last && now() - last.created < 45e3) return { error: 'Attends un peu avant de redemander un code.', status: 429 };
+  if (last && now() - last.created < 30e3) return { error: `Attends encore ${Math.max(1, Math.ceil((30e3 - (now() - last.created)) / 1000))} s avant de redemander un code.`, status: 429 };
   const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
   await env.DB.batch([
     env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose),
     env.DB.prepare('INSERT INTO codes(user_id, email, purpose, hash, expires, created) VALUES (?,?,?,?,?,?)').bind(user.id, email, purpose, await sha(`${code}:${user.id}:${email}`), now() + 10 * 60e3, now())
   ]);
-  const subject = purpose === 'reset' ? `Ton code Clik : ${code}` : `Ton code de vérification Clik : ${code}`;
-  const text = purpose === 'reset'
+  const en = lang === 'en';
+  const subject = en ? `Your Clik code: ${code}` : purpose === 'reset' ? `Ton code Clik : ${code}` : `Ton code de vérification Clik : ${code}`;
+  const text = en
+    ? (purpose === 'reset' ? `Here is your code to change your Clik password:\n\n${code}\n\nIt is valid for 10 minutes. If this wasn’t you, ignore this message.` : `Here is your code to confirm your email on Clik:\n\n${code}\n\nIt is valid for 10 minutes.`)
+    : purpose === 'reset'
     ? `Voici ton code pour changer ton mot de passe Clik :\n\n${code}\n\nIl est valable 10 minutes. Si ce n’est pas toi, ignore ce message.`
     : `Voici ton code pour confirmer ton e-mail sur Clik :\n\n${code}\n\nIl est valable 10 minutes.`;
   const m = await sendMail(env, email, subject, text);
   if (!m.ok) {
+    await env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose).run();   // échec d'envoi : pas d'attente, on peut réessayer tout de suite
     if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
     const msg = m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).'
       : m.status === 401 || m.status === 403 && /api key/i.test(m.reason || '') ? 'La clé Resend est refusée. Vérifie la clé dans Cloudflare.'
@@ -356,7 +360,7 @@ async function api(req, env, url) {
     if (!id) return err('Écris ton pseudo ou ton e-mail.', 400);
     const u = await env.DB.prepare('SELECT id, email FROM users WHERE (username = ?1 OR (email = ?1 AND email_ok = 1)) AND email_ok = 1 LIMIT 1').bind(id).first();
     if (u) {
-      const r = await issueCode(env, u, u.email, 'reset');
+      const r = await issueCode(env, u, u.email, 'reset', body.lang === 'en' ? 'en' : 'fr');
       if (r.error && r.status === 503) return err(r.error, 503);
       const hint = u.email.replace(/^(.).*(@.*)$/, '$1•••$2');
       return json({ ok: true, hint, ...(r.debugCode ? { debugCode: r.debugCode } : {}) });
@@ -394,18 +398,18 @@ async function api(req, env, url) {
 
 
   if (path === '/api/email/request' && req.method === 'POST') {
-    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    if (rate('emr:' + me.id, 8, 15 * 60e3)) return err('Trop de demandes de code. Réessaie dans quelques minutes.', 429);
     const email = String(body.email || '').trim().toLowerCase();
     if (!EMAIL_RE.test(email)) return err('Cette adresse e-mail n’a pas l’air correcte.', 400, { field: 'email' });
     if (await db.prepare('SELECT 1 FROM users WHERE email = ? AND email_ok = 1 AND id != ?').bind(email, me.id).first()) return err('Cet e-mail est déjà utilisé par un autre compte.', 409, { field: 'email' });
-    const r = await issueCode(env, me, email, 'verify');
+    const r = await issueCode(env, me, email, 'verify', body.lang === 'en' ? 'en' : 'fr');
     if (r.error) return err(r.error, r.status || 400);
     await db.prepare('UPDATE users SET email = ?, email_ok = 0 WHERE id = ?').bind(email, me.id).run();
     sessionCache.delete(me.token);
     return json({ ok: true, ...(r.debugCode ? { debugCode: r.debugCode } : {}) });
   }
   if (path === '/api/email/verify' && req.method === 'POST') {
-    if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
+    if (rate('emv:' + me.id, 20, 15 * 60e3)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const row = await checkCode(env, me.id, 'verify', body.code);
     if (!row) return err('Code incorrect ou expiré.', 400, { field: 'code' });
     try { await db.prepare('UPDATE users SET email = ?, email_ok = 1 WHERE id = ?').bind(row.email, me.id).run(); }
