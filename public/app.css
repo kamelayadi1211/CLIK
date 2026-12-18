@@ -1439,3 +1439,30 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 .ann-text{margin:0;font-size:16px;line-height:1.45;color:var(--ink)}
 .kb-list{display:flex;flex-direction:column;gap:10px;margin:8px 0}.kb-row{display:flex;align-items:center;gap:12px;font-size:15px}
 .kb-row kbd{min-width:84px;text-align:center;font:600 13px ui-monospace,monospace;padding:5px 8px;border-radius:8px;border:1.5px solid var(--line);background:var(--hover);color:var(--ink)}
+
+/* ===== V27 · page de connexion (comme la maquette) ===== */
+.auth-box{display:flex;flex-direction:column;align-items:stretch;max-width:380px;text-align:center}
+.wm{position:relative;align-self:center;margin:6px 0 4px;font:900 76px/1 'Unbounded',system-ui,sans-serif;letter-spacing:-.04em;width:max-content}
+.wm-b,.wm-f{display:block}
+.wm-b{color:#0b1020;-webkit-text-stroke:9px #0b1020;paint-order:stroke fill}
+.wm-f{position:absolute;inset:0;background:linear-gradient(180deg,#f4f7fc 0%,#c4ccdb 38%,#3f4a63 52%,#aab4c8 54%,#e9eef7 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.wm-star{position:absolute;right:-26px;top:-14px;width:30px;height:30px}
+.beta-tag{align-self:center;margin:0 0 10px}
+.auth-title{margin:6px 0 16px;font:400 24px/1.1 'VT323',ui-monospace,monospace;letter-spacing:.02em;color:var(--ink-2)}
+.auth-sub{display:none}
+.auth .tabs{border-radius:99px;padding:3px;border:1.5px solid var(--ink);background:#e8edf6;margin-bottom:16px}
+.auth .tabs::before{border-radius:99px;background:var(--ink);box-shadow:none}
+.auth .tabs button{border-radius:99px;padding:11px 0}
+.auth .tabs button[aria-selected="true"]{color:#fff}
+.auth-form{text-align:left}
+.auth-form .field > span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.auth-form .field input{border-radius:99px;height:54px;padding:0 22px;background:#fff;box-shadow:none;border:1.5px solid var(--ink)}
+.auth-form .field input:focus{box-shadow:0 0 0 3px rgba(255,61,139,.3)}
+.auth-form .pw input{padding-right:70px}
+.auth-form .link-btn:not(.center){align-self:flex-end}
+.auth-form #auth-submit{height:56px;border-radius:99px;font-size:17px;position:relative;overflow:hidden}
+.auth-form #auth-submit::before{content:"";position:absolute;left:12%;right:12%;top:5px;height:36%;border-radius:99px;background:linear-gradient(rgba(255,255,255,.55),rgba(255,255,255,.1));pointer-events:none}
+.auth-form #auth-submit span{position:relative}
+#auth-switch{color:var(--muted);font-weight:500;margin-top:2px}
+:root[data-theme="y2k"] .auth-box{background:transparent;border:0;box-shadow:none;padding:12px 8px}
+.wm-b{-webkit-text-stroke:6px #0b1020}

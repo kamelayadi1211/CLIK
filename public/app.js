@@ -221,8 +221,8 @@ const app = () => $('app');
 let mode = 'login';     // login | signup | forgot | reset
 let resetFor = '';
 const TEXTS = {
-  login:  ['Content de te revoir', 'Connecte-toi pour retrouver tes discussions.', 'Se connecter'],
-  signup: ['Crée ton compte', 'Ça prend dix secondes.', 'Créer mon compte'],
+  login:  ['Content de te revoir.', 'Connecte-toi pour retrouver tes discussions.', 'Se connecter'],
+  signup: ['Rejoins la bande.', 'Ça prend dix secondes.', 'Créer mon compte'],
   forgot: ['Mot de passe oublié', 'Écris ton pseudo ou ton e-mail, on t’envoie un code.', 'Envoyer le code'],
   reset:  ['Nouveau mot de passe', 'Entre le code reçu par e-mail et choisis un nouveau mot de passe.', 'Changer le mot de passe']
 };
@@ -245,12 +245,14 @@ function setMode(m) {
   $('pw-hint').hidden = !(sign || reset);
   $('forgot-link').hidden = !log;
   $('auth-back').hidden = !(forgot || reset);
+  $('auth-switch').hidden = forgot || reset; $('auth-switch').textContent = sign ? 'Déjà un compte ? Connecte-toi' : 'Pas de compte ? Inscris-toi';
   $('auth-submit').firstElementChild.textContent = t[2];
   $('auth-error').hidden = true; $('auth-info').hidden = true;
   document.querySelectorAll('.auth-form input').forEach(i => i.removeAttribute('aria-invalid'));
   (sign ? $('in-name') : reset ? $('in-code') : $('in-username')).focus();
 }
 document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+$('auth-switch').onclick = () => setMode(mode === 'signup' ? 'login' : 'signup');
 $('forgot-link').onclick = () => setMode('forgot');
 $('auth-back').onclick = () => setMode('login');
 $('pw-toggle').onclick = () => {
@@ -2579,7 +2581,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.18-1';
+const VERSION = '2026.12.18-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
