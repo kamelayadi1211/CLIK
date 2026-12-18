@@ -306,10 +306,8 @@ async function boot() {
     try { await enter(snap.user, snap.cv); } catch {}
     const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
     const first = await window.__me;
-    if (!first) {
-      if (navigator.onLine === false) return;
-      wipeLocal(); location.reload(); return;
-    }
+    if (first === undefined) return;                       // réseau/serveur en panne : on reste connecté avec ce qu'on a
+    if (!first) { wipeLocal(); location.reload(); return; } // 401 : session vraiment expirée
     window.__admin = !!first.admin;
     me = { ...me, ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status };
     refreshMeIcon(); setActBadge(first.activity || 0);
@@ -319,6 +317,7 @@ async function boot() {
   }
   try {
     const first = await window.__me;
+    if (first === undefined) { const sn = (() => { try { return JSON.parse(store.get('clik-boot') || 'null'); } catch { return null; } })(); if (sn && sn.user) { await enter(sn.user, sn.cv); const sp0 = $('splash'); sp0.classList.add('out'); setTimeout(() => sp0.remove(), 300); return; } }
     if (!first) throw 0;
     window.__admin = !!first.admin;
     await enter({ ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status, activity: first.activity }, await window.__cv);
@@ -2580,7 +2579,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.17-4';
+const VERSION = '2026.12.18-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

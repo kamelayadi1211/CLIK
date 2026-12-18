@@ -16,7 +16,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;900&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,700&family=VT323&display=swap">
 <link rel="stylesheet" href="/app.css">
-<script>document.documentElement.dataset.theme='y2k'</script>
+<script>document.documentElement.dataset.theme='y2k';
+// premières requêtes lancées tout de suite. 401 = vraiment déconnecté (null) ; autre erreur (réseau, 5xx) = on garde la session (undefined)
+function ck(u){return fetch(u).then(function(r){return r.ok?r.json():(r.status===401?null:undefined)}).catch(function(){return undefined})}
+window.__me=ck('/api/me');window.__cv=ck('/api/conversations');</script>
 </head>
 <body>
 <div class="splash" id="splash" aria-hidden="true"><img class="brand-logo big" src="/logo-dark-192.png" alt=""></div>
