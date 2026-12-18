@@ -36,20 +36,49 @@ th{color:var(--muted);font-weight:600}
 .bars{display:flex;align-items:flex-end;gap:4px;height:70px}
 .bars i{flex:1;background:var(--blue);border-radius:4px 4px 0 0;min-height:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+nav.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px}
+nav.tabs button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.sec[hidden]{display:none}
+.badge{display:inline-block;min-width:18px;padding:0 6px;margin-left:4px;border-radius:99px;background:var(--red);color:#fff;font-size:12px;text-align:center}
+.vsw{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;margin-right:4px;border:1px solid var(--line)}
+.chart{display:flex;align-items:flex-end;gap:3px;height:90px}
+.chart i{flex:1;border-radius:3px 3px 0 0;min-height:2px}
+.rep{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.rep img,.rep video{width:90px;height:90px;object-fit:cover;border-radius:10px;background:#000}
+textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;width:100%;min-height:80px}
 #deny{text-align:center;padding:60px 18px}
 </style>
 </head>
 <body>
 <header><b>Clik · Staff</b><a href="/">← Retour à l’app</a></header>
 <main id="main" hidden>
-  <div class="grid" id="stats"></div>
-  <h2>Inscriptions (14 jours)</h2><div class="card"><div class="bars" id="bars"></div></div>
-  <h2>Comptes</h2>
-  <div class="row"><input id="q" placeholder="Chercher un pseudo, un nom, un e-mail" style="flex:1;min-width:200px"><button id="go">Chercher</button></div>
-  <div class="card scroll" style="margin-top:10px"><table><thead><tr><th>Compte</th><th>E-mail</th><th>Créé</th><th>Activité</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
-  <h2>Contenus</h2>
-  <div class="row"><select id="kind"><option value="posts">Publications</option><option value="reels">Reels</option><option value="stories">Stories</option></select></div>
-  <div class="items" id="items" style="margin-top:10px"></div>
+  <nav class="tabs" id="tabs">
+    <button data-t="stats">Statistiques</button><button data-t="reports">Signalements<span class="badge" id="rb" hidden></span></button><button data-t="users">Comptes</button><button data-t="content">Contenus</button><button data-t="ann">Annonces</button><button data-t="log">Journal</button>
+  </nav>
+  <section class="sec" data-s="stats">
+    <div class="grid" id="stats"></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));margin-top:12px" id="charts"></div>
+  </section>
+  <section class="sec" data-s="reports" hidden>
+    <div class="row"><select id="rstatus"><option value="open">À traiter</option><option value="closed">Déjà traités</option></select></div>
+    <div id="reports" style="margin-top:10px;display:grid;gap:10px"></div>
+  </section>
+  <section class="sec" data-s="users" hidden>
+    <div class="row"><input id="q" placeholder="Chercher un pseudo, un nom, un e-mail" style="flex:1;min-width:200px"><button id="go">Chercher</button></div>
+    <div class="card scroll" style="margin-top:10px"><table><thead><tr><th>Compte</th><th>E-mail</th><th>Créé</th><th>Activité</th><th>Actions</th></tr></thead><tbody id="users"></tbody></table></div>
+  </section>
+  <section class="sec" data-s="content" hidden>
+    <div class="row"><select id="kind"><option value="posts">Publications</option><option value="reels">Reels</option><option value="stories">Stories</option></select></div>
+    <div class="items" id="items" style="margin-top:10px"></div>
+  </section>
+  <section class="sec" data-s="ann" hidden>
+    <div class="card"><b>Message à tous les utilisateurs</b><p style="color:var(--muted);margin:4px 0 8px">Chaque personne le voit une fois, à l’ouverture de l’app (valable 14 jours).</p>
+      <textarea id="annt" maxlength="300" placeholder="Ex. Nouveauté : les streaks 🔥 sont arrivés !"></textarea>
+      <div class="row" style="margin-top:8px"><button id="anns">Envoyer à tout le monde</button><span id="annm" style="color:var(--muted)"></span></div></div>
+  </section>
+  <section class="sec" data-s="log" hidden>
+    <div class="card scroll"><table><thead><tr><th>Date</th><th>Qui</th><th>Action</th><th>Cible</th><th>Détail</th></tr></thead><tbody id="logb"></tbody></table></div>
+  </section>
   <p style="color:var(--muted);font-size:13px;margin-top:30px">Respect de la vie privée : cet espace ne montre pas le contenu des messages privés. Il affiche seulement des statistiques.</p>
 </main>
 <div id="deny" hidden><h2>Accès réservé</h2><p>Connecte-toi avec un compte de l’équipe sur <a href="/">Clik</a>, puis reviens ici.</p></div>
@@ -58,12 +87,51 @@ const $ = id => document.getElementById(id);
 const api = async (p, body) => { const r = await fetch(p, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}); const d = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(d.error || 'Erreur'), { status: r.status }); return d; };
 const el = (t, props = {}, ...kids) => { const e = document.createElement(t); for (const [k, v] of Object.entries(props)) k === 'text' ? e.textContent = v : k.startsWith('on') ? e[k] = v : e.setAttribute(k, v); e.append(...kids.filter(Boolean)); return e; };
 const date = ms => new Date(ms).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' });
+const VS = { blue: ['Bleu', '#2f6bff'], gold: ['Or', '#f5b301'], pink: ['Rose', '#ff3d8b'], lime: ['Vert', '#6fcf2e'], rainbow: ['Arc-en-ciel', 'linear-gradient(135deg,#ff3d8b,#f5b301,#2f6bff)'] };
+const day = (ms) => new Date(ms).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+function chart(title, rows, color) {
+  const days = []; for (let i = 13; i >= 0; i--) days.push(new Date(Date.now() - i * 864e5).toISOString().slice(0, 10));
+  const m = Object.fromEntries(rows.map(r => [r.d, r.n])), vals = days.map(d => m[d] || 0), max = Math.max(1, ...vals);
+  return el('div', { class: 'card' }, el('b', { text: title }), el('span', { style: 'color:var(--muted);float:right', text: 'total ' + vals.reduce((a, b) => a + b, 0) }),
+    el('div', { class: 'chart', style: 'margin-top:10px' }, ...vals.map((v, i) => el('i', { style: `height:${Math.max(3, v / max * 100)}%;background:${color}`, title: `${days[i]} : ${v}` }))),
+    el('div', { class: 'row', style: 'justify-content:space-between;color:var(--muted);font-size:12px;margin-top:4px' }, el('span', { text: days[0].slice(5) }), el('span', { text: days[13].slice(5) })));
+}
 async function stats() {
   const d = await api('/api/admin/stats'), L = { users: 'Comptes', messages: 'Messages', posts: 'Publications', reels: 'Reels', stories: 'Stories', comments: 'Commentaires', follows: 'Abonnements', suspended: 'Suspendus' };
-  $('stats').replaceChildren(...Object.entries(d.totals).map(([k, v]) => el('div', { class: 'card stat' }, el('b', { text: String(v) }), el('span', { text: L[k] }))));
-  const max = Math.max(1, ...d.signups.map(x => x.n));
-  $('bars').replaceChildren(...d.signups.map(x => el('i', { style: `height:${Math.max(4, x.n / max * 100)}%`, title: `${x.d} : ${x.n}` })));
-  if (!d.signups.length) $('bars').textContent = 'Aucune inscription récente.';
+  const all = { ...d.totals, verified: d.verified, activeToday: d.activeToday, reportsOpen: d.reportsOpen }; Object.assign(L, { verified: 'Vérifiés', activeToday: 'Actifs aujourd’hui', reportsOpen: 'Signalements ouverts' });
+  $('stats').replaceChildren(...Object.entries(all).map(([k, v]) => el('div', { class: 'card stat' }, el('b', { text: String(v) }), el('span', { text: L[k] }))));
+  $('charts').replaceChildren(chart('Inscriptions / jour', d.signups, '#3a49e0'), chart('Messages / jour', d.messagesPerDay, '#e0399b'), chart('Publications / jour', d.postsPerDay, '#2fa36b'));
+  const b = $('rb'); b.hidden = !d.reportsOpen; b.textContent = d.reportsOpen;
+}
+const mediaEl = (kind, media) => { if (!media) return null; const src = '/api/media/' + String(media).split(',')[0].replace(/[^a-f0-9]/g, '').slice(0, 32); return kind === 'reel' ? el('video', { src, muted: '', playsinline: '', preload: 'metadata', controls: '' }) : el('img', { src, loading: 'lazy', alt: '' }); };
+async function reports() {
+  const { reports } = await api('/api/admin/reports?status=' + $('rstatus').value), open = $('rstatus').value === 'open';
+  const act = async (r, action, msg) => { if (msg && !confirm(msg)) return; await api('/api/admin/report-handle', { id: r.id, action }); reports_(); stats(); };
+  const reports_ = () => window.__reports();
+  $('reports').replaceChildren(...reports.map(r => {
+    const what = r.who ? el('div', {}, el('b', { text: '@' + r.who.username }), ' ' + r.who.name, r.who.suspended ? el('span', { class: 'tag bad', text: 'suspendu' }) : null)
+      : r.item ? el('div', {}, el('b', { text: '@' + r.item.username }), el('div', { text: (r.item.caption || '').slice(0, 160) })) : el('div', { style: 'color:var(--muted)', text: 'Contenu déjà supprimé.' });
+    return el('div', { class: 'card rep' }, r.item ? mediaEl(r.kind, r.item.media) : null,
+      el('div', { style: 'flex:1;min-width:200px' }, el('div', {}, el('span', { class: 'tag', text: r.kind }), ' ', el('b', { text: r.reason }), r.note ? ' · ' + r.note : ''), what,
+        el('div', { style: 'color:var(--muted);font-size:13px;margin-top:4px', text: 'Signalé par @' + (r.reporter || '?') + ' · ' + day(r.created) + (open ? '' : ' · ' + r.status) })),
+      open ? el('div', { class: 'row' },
+        el('button', { text: 'Ignorer', onclick: () => act(r, 'dismiss') }),
+        r.kind !== 'user' && r.kind !== 'message' ? el('button', { class: 'danger', text: 'Retirer le contenu', onclick: () => act(r, 'remove', 'Retirer ce contenu ?') }) : null,
+        el('button', { class: 'danger', text: 'Suspendre le compte', onclick: () => act(r, 'suspend', 'Suspendre ce compte ?') })) : null);
+  }));
+  if (!reports.length) $('reports').textContent = open ? 'Aucun signalement à traiter 🎉' : 'Rien ici.';
+}
+window.__reports = reports;
+async function logs() {
+  const { log } = await api('/api/admin/log');
+  $('logb').replaceChildren(...log.map(l => el('tr', {}, el('td', { text: day(l.created) }), el('td', { text: '@' + l.admin_name }), el('td', { text: l.action }), el('td', { text: l.target || '—' }), el('td', { text: l.detail || '' }))));
+  if (!log.length) $('logb').replaceChildren(el('tr', {}, el('td', { colspan: '5', text: 'Aucune action pour l’instant.' })));
+}
+function verifySel(u) {
+  const sel = el('select', { title: 'Badge vérifié' }, el('option', { value: '', text: 'Sans badge' }), ...Object.entries(VS).map(([k, [n]]) => el('option', { value: k, text: '✔ ' + n })));
+  sel.value = u.verified ? (u.vstyle || '') : '';
+  sel.onchange = async () => { await api('/api/admin/verify', { id: u.id, style: sel.value || null }); stats(); };
+  return sel;
 }
 async function users() {
   const { users } = await api('/api/admin/users?q=' + encodeURIComponent($('q').value));
@@ -73,6 +141,7 @@ async function users() {
     el('td', { text: date(u.created) + (u.birth_year ? ' · né en ' + u.birth_year : '') }),
     el('td', { text: `${u.posts} publis · ${u.reels} reels · ${u.followers} abonnés · ${u.sent} messages` }),
     el('td', {}, el('div', { class: 'row' },
+      verifySel(u),
       el('button', { text: u.suspended ? 'Réactiver' : 'Suspendre', onclick: async () => { if (u.suspended || confirm('Suspendre @' + u.username + ' ?')) { await api('/api/admin/suspend', { id: u.id, on: !u.suspended }); users(); stats(); } } }),
       el('button', { text: u.is_admin ? 'Retirer staff' : 'Rendre staff', onclick: async () => { if (confirm('Changer le rôle de @' + u.username + ' ?')) { await api('/api/admin/role', { id: u.id, on: !u.is_admin }); users(); } } }),
       el('button', { class: 'danger', text: 'Supprimer', onclick: async () => { if (confirm('Supprimer définitivement @' + u.username + ' et toutes ses données ?')) { await api('/api/admin/delete-user', { id: u.id }); users(); stats(); } } }))))));
@@ -87,10 +156,20 @@ async function content() {
   }));
   if (!items.length) $('items').textContent = 'Rien pour l’instant.';
 }
+const tabs = { stats, reports, users, content, ann: () => {}, log: logs };
+function show(t) {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  document.querySelectorAll('.sec').forEach(x => x.hidden = x.dataset.s !== t);
+  history.replaceState(null, '', '#' + t); tabs[t]();
+}
 (async () => {
   try { await stats(); } catch { $('deny').hidden = false; return; }
-  $('main').hidden = false; users(); content();
-  $('go').onclick = users; $('q').onkeydown = e => { if (e.key === 'Enter') users(); }; $('kind').onchange = content;
+  $('main').hidden = false;
+  document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => show(b.dataset.t));
+  $('go').onclick = users; $('q').onkeydown = e => { if (e.key === 'Enter') users(); }; $('kind').onchange = content; $('rstatus').onchange = reports;
+  $('anns').onclick = async () => { const t = $('annt').value.trim(); if (!t) return; if (!confirm('Envoyer ce message à tous les utilisateurs ?')) return;
+    try { await api('/api/admin/announce', { text: t }); $('annt').value = ''; $('annm').textContent = 'Envoyé ✓'; } catch (e) { $('annm').textContent = e.message; } };
+  show(location.hash.slice(1) in tabs ? location.hash.slice(1) : 'stats');
 })();
 </script>
 </body>
