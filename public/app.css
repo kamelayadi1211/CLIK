@@ -1470,3 +1470,4 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 .wm{letter-spacing:.01em;font-weight:800}
 .wm-b{-webkit-text-stroke:3.5px #0b1020}
 .wm-f{background:linear-gradient(180deg,#f4f7fc 0%,#c4ccdb 40%,#56627c 52%,#b4bdd0 56%,#eef2f9 100%);-webkit-background-clip:text;background-clip:text}
+.wm-img{display:block;align-self:center;width:min(260px,70vw);height:auto;margin:6px 0 22px;-webkit-user-drag:none;user-select:none}
