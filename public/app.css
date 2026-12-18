@@ -1466,3 +1466,7 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 #auth-switch{color:var(--muted);font-weight:500;margin-top:2px}
 :root[data-theme="y2k"] .auth-box{background:transparent;border:0;box-shadow:none;padding:12px 8px}
 .wm-b{-webkit-text-stroke:6px #0b1020}
+/* V28 · logo : contour fin, lettres séparées, « c » bien ouvert */
+.wm{letter-spacing:.01em;font-weight:800}
+.wm-b{-webkit-text-stroke:3.5px #0b1020}
+.wm-f{background:linear-gradient(180deg,#f4f7fc 0%,#c4ccdb 40%,#56627c 52%,#b4bdd0 56%,#eef2f9 100%);-webkit-background-clip:text;background-clip:text}
