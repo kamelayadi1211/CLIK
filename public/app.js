@@ -2581,7 +2581,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-1';
+const VERSION = '2026.12.19-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
@@ -2615,6 +2615,18 @@ async function checkUpdate() {
   } catch { toast('Réseau indisponible.'); }
 }
 setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.username); }, 4000);
+
+/* molette partout (PC) : si rien sous le curseur ne peut défiler, c'est la page visible qui défile */
+addEventListener('wheel', e => {
+  if (e.ctrlKey || e.defaultPrevented || !e.deltaY) return;
+  const down = e.deltaY > 0, can = el => { const o = getComputedStyle(el).overflowY; if (o !== 'auto' && o !== 'scroll') return false; return down ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0; };
+  for (let n = e.target; n && n !== document.documentElement; n = n.parentElement) if (n.scrollHeight > n.clientHeight && can(n)) return;   // le navigateur s'en occupe
+  if (e.target.closest && e.target.closest('.reels-feed,.cam,.story-view')) return;
+  const vis = el => el && el.offsetParent !== null && el.scrollHeight > el.clientHeight && can(el);
+  const pgs = [...document.querySelectorAll('.pg .pg-body')].reverse(), modal = document.querySelector('.modal-card');
+  const t = [modal, ...pgs, ...document.querySelectorAll('.pane:not([hidden])'), ...document.querySelectorAll('.msgs')].find(vis);
+  if (t) { t.scrollTop += e.deltaY; e.preventDefault(); }
+}, { passive: false });
 
 boot();
 })();
