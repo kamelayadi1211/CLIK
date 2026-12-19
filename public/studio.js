@@ -347,6 +347,25 @@ function open({ kind, onDone }) {
         h('p', { style: 'margin:0 0 12px;color:var(--muted);font-size:14px', text: 'Ajoute une autre photo, un autocollant ou un GIF de ton appareil. Un GIF reste animé.' }),
         h('button', { class: 'btn-wide', text: 'Choisir une image ou un GIF', onclick: () => inp.click() }), inp));
     },
+    poll() {
+      const q = h('input', { class: 's-input', placeholder: 'Ta question', maxlength: 80 });
+      const opts = [h('input', { class: 's-input', placeholder: 'Choix 1 (ex : Oui)', maxlength: 30 }), h('input', { class: 's-input', placeholder: 'Choix 2 (ex : Non)', maxlength: 30 }), h('input', { class: 's-input', placeholder: 'Choix 3 (facultatif)', maxlength: 30 }), h('input', { class: 's-input', placeholder: 'Choix 4 (facultatif)', maxlength: 30 })];
+      const add = () => {
+        const o = opts.map(x => x.value.trim()).filter(Boolean);
+        if (!q.value.trim() || o.length < 2) return toast('Ajoute une question et au moins 2 choix.');
+        if (st.layers.some(l => l.t === 'poll')) return toast('Un seul sondage par story.');
+        closeSheet(); addLayer({ t: 'poll', text: q.value.trim(), o, x: .5, y: .55, s: 30, r: 0 });
+      };
+      openSheet('poll', 'Sondage', h('div', { style: 'display:grid;gap:8px' }, q, ...opts, h('div', { class: 'seg-row' }, h('button', { class: 'on', text: 'Ajouter', onclick: add }))));
+      q.focus();
+    },
+    question() {
+      const q = h('input', { class: 's-input', placeholder: 'Pose-moi une question', maxlength: 80, value: 'Pose-moi une question' });
+      const add = () => { if (!q.value.trim()) return; if (st.layers.some(l => l.t === 'question')) return toast('Une seule question par story.'); closeSheet(); addLayer({ t: 'question', text: q.value.trim(), x: .5, y: .5, s: 30, r: 0 }); };
+      q.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+      openSheet('question', 'Question', h('div', { style: 'display:grid;gap:8px' }, q, h('div', { class: 'seg-row' }, h('button', { class: 'on', text: 'Ajouter', onclick: add }))));
+      q.focus(); q.select();
+    },
     place() {
       const inp = h('input', { class: 's-input', placeholder: 'Nom du lieu (ex : Lagos, Victoria Island)', maxlength: 60 });
       const add = text => { text = (text || '').trim(); if (!text) return; closeSheet(); addLayer({ t: 'place', text, x: .5, y: .9, s: 5.2, r: 0 }); };
@@ -438,7 +457,7 @@ function open({ kind, onDone }) {
       openSheet('background', 'Fond', grid);
     },
   };
-  const TOOLS = [['text', 'Texte', 'Aa'], ['stickers', 'Stickers', '✦'], ['memes', 'Mèmes', '😂'], ['images', 'Images', '▣'], ['place', 'Lieu', '📍'], ['mention', 'Citer', '@'], ['sound', 'Son', '♪'], ['filters', 'Filtres', '🎨', () => st.mediaKind === 'image'], ['frame', 'Cadre', '▢', () => !!st.file], ['background', 'Fond', '▨', () => !st.file]];
+  const TOOLS = [['text', 'Texte', 'Aa'], ['stickers', 'Stickers', '✦'], ['memes', 'Mèmes', '😂'], ['images', 'Images', '▣'], ['place', 'Lieu', '📍'], ['poll', 'Sondage', '📊', () => kind === 'story'], ['question', 'Question', '❓', () => kind === 'story'], ['mention', 'Citer', '@'], ['sound', 'Son', '♪'], ['filters', 'Filtres', '🎨', () => st.mediaKind === 'image'], ['frame', 'Cadre', '▢', () => !!st.file], ['background', 'Fond', '▨', () => !st.file]];
   function paintTools() {
     toolsRow.replaceChildren(...TOOLS.filter(t => hasBase() && (!t[3] || t[3]())).map(([id, label, glyph]) =>
       h('button', { 'aria-pressed': String(!sheet.hidden && sheet.dataset.tool === id), onclick: () => { if (!sheet.hidden && sheet.dataset.tool === id) closeSheet(); else panels[id](); } }, h('span', { class: 'i', text: glyph }), label)));
@@ -491,7 +510,7 @@ function open({ kind, onDone }) {
       const layers = [];
       for (const l of st.layers) {
         const c = { t: l.t, x: +l.x.toFixed(4), y: +l.y.toFixed(4), s: +(+l.s).toFixed(2), r: Math.round(l.r) };
-        for (const k of ['text', 'color', 'style', 'name', 'uid', 'pos']) if (l[k] != null && l[k] !== '') c[k] = l[k];
+        for (const k of ['text', 'color', 'style', 'name', 'uid', 'pos', 'o']) if (l[k] != null && l[k] !== '') c[k] = l[k];
         if (l.t === 'img') {
           label.textContent = 'Envoi des images…';
           const p = await prepareImage(l.file);

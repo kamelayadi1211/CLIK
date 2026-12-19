@@ -17,7 +17,7 @@ const STORY_HOURS = 24;
 const limitOfMime = m => LIMITS[m.split('/')[0]] || 0;
 const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/x-m4a', 'audio/wav', 'audio/x-wav', 'audio/flac', 'video/mp4', 'video/webm', 'video/quicktime'];
 const FILTERS = ['none', 'chrome', 'cyber', 'polaroid', 'noir', 'soft', 'vhs', 'candy'];
-const LAYER_TYPES = ['text', 'emoji', 'icon', 'img', 'meme', 'mention', 'place'];
+const LAYER_TYPES = ['text', 'emoji', 'icon', 'img', 'meme', 'mention', 'place', 'poll', 'question'];
 const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const USER_COLS = 'id, username, name, bio, avatar, verified, vstyle, link';
 const VSTYLES = ['blue', 'gold', 'pink', 'lime', 'rainbow'];
@@ -205,6 +205,8 @@ async function cleanMeta(env, me, raw) {
     if (l.t === 'text' || l.t === 'meme') { c.text = str(l.text, 200); c.color = /^#[0-9a-f]{6}$/i.test(l.color) ? l.color : '#ffffff'; c.style = str(l.style, 12); if (l.t === 'meme') c.pos = l.pos === 'bottom' ? 'bottom' : 'top'; }
     else if (l.t === 'emoji' || l.t === 'place') c.text = str(l.text, l.t === 'emoji' ? 8 : 60);
     else if (l.t === 'icon') c.name = str(l.name, 20);
+    else if (l.t === 'poll') { c.text = str(l.text, 80).trim(); c.o = (Array.isArray(l.o) ? l.o : []).map(x => str(x, 30).trim()).filter(Boolean).slice(0, 4); if (c.o.length < 2 || !c.text || layers.some(x => x.t === 'poll')) continue; }
+    else if (l.t === 'question') { c.text = str(l.text, 80).trim(); if (!c.text || layers.some(x => x.t === 'question')) continue; }
     else if (l.t === 'mention') { c.uid = Math.floor(Number(l.uid)) || 0; if (!c.uid) continue; mentions.push(c); }
     else if (l.t === 'img') { c.media = str(l.media, 32); if (!/^[a-f0-9]{32}$/.test(c.media) || imgs.length >= 10) continue; imgs.push(c); }
     if ((c.t === 'text' || c.t === 'meme' || c.t === 'emoji' || c.t === 'place') && !c.text) continue;
@@ -308,6 +310,7 @@ async function eraseUser(env, id) {
       db.prepare('DELETE FROM story_likes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM post_likes WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM saves WHERE user_id = ?1 OR post_id IN (SELECT id FROM posts WHERE user_id = ?1)').bind(id),
+      db.prepare('DELETE FROM story_votes WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
       db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
@@ -933,6 +936,18 @@ async function api(req, env, url) {
     if (st) await db.prepare('INSERT OR IGNORE INTO story_views(story_id, user_id, created) VALUES (?,?,?)').bind(id, me.id, now()).run();
     return json({ ok: true });
   }
+  if (path === '/api/stories/vote' && req.method === 'POST') {
+    const id = Number(body.id), opt = Math.floor(Number(body.opt));
+    const st = await db.prepare(`SELECT s.user_id, s.meta FROM stories s WHERE s.id = ?1 AND s.created >= ?3 AND (s.user_id = ?2 OR (EXISTS(SELECT 1 FROM follows f WHERE f.follower = ?2 AND f.followee = s.user_id AND f.pending = 0) AND (s.audience = 'all' OR EXISTS(SELECT 1 FROM close_friends cf WHERE cf.owner = s.user_id AND cf.friend = ?2)))) AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id, now() - STORY_HOURS * 3600e3).first();
+    if (!st) return err('Story introuvable.', 404);
+    let n = 0; try { n = (JSON.parse(st.meta).layers.find(l => l.t === 'poll') || { o: [] }).o.length; } catch {}
+    if (!(opt >= 0 && opt < n)) return err('Choix invalide.', 400);
+    if (st.user_id === me.id) return err('Tu ne peux pas voter à ton propre sondage.', 400);
+    await db.prepare('INSERT OR REPLACE INTO story_votes(story_id, user_id, opt) VALUES (?,?,?)').bind(id, me.id, opt).run();
+    const { results } = await db.prepare('SELECT opt, COUNT(*) AS n FROM story_votes WHERE story_id = ? GROUP BY opt').bind(id).all();
+    const counts = []; for (const r of results) counts[r.opt] = r.n;
+    return json({ counts: Array.from({ length: n }, (_, i) => counts[i] || 0), mine: opt });
+  }
   if (path === '/api/stories/viewers' && req.method === 'GET') {
     const id = Number(url.searchParams.get('id'));
     if (!(await db.prepare('SELECT 1 FROM stories WHERE id = ? AND user_id = ?').bind(id, me.id).first())) return err('Story introuvable.', 404);
@@ -1040,6 +1055,11 @@ async function api(req, env, url) {
     for (const r of results) {
       if (!groups.has(r.uid)) groups.set(r.uid, { user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar }, stories: [] });
       groups.get(r.uid).stories.push({ id: r.id, media: r.media, kind: r.kind, caption: r.caption, meta: parseMeta(r), created: r.created, audience: r.audience, likes: r.likes, views: r.views, liked: !!r.liked });
+    }
+    const ids = results.filter(r => /"t":"poll"/.test(r.meta || '')).map(r => r.id);
+    if (ids.length) {
+      const { results: vr } = await db.prepare(`SELECT story_id, opt, COUNT(*) AS n, SUM(user_id = ?1) AS mine FROM story_votes WHERE story_id IN (${ids.map(() => '?').join(',')}) GROUP BY story_id, opt`).bind(me.id, ...ids).all();
+      for (const g of groups.values()) for (const st of g.stories) if (ids.includes(st.id)) { st.poll = { counts: [], mine: -1 }; for (const v of vr) if (v.story_id === st.id) { st.poll.counts[v.opt] = v.n; if (v.mine) st.poll.mine = v.opt; } }
     }
     const list = [...groups.values()].sort((a, b) => (a.user.id === me.id ? -1 : b.user.id === me.id ? 1 : b.stories[b.stories.length - 1].id - a.stories[a.stories.length - 1].id));
     return json({ groups: list });

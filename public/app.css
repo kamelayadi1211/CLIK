@@ -1540,3 +1540,13 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 .g-mem{display:flex;align-items:center;gap:10px;padding:10px 12px}
 .g-chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}.g-chip{padding:5px 10px;border-radius:99px;background:var(--hover);font-size:13px}
 .g-results{max-height:260px;overflow-y:auto;margin-top:8px}.g-results .prow.picked{background:color-mix(in srgb,var(--blue) 16%,transparent);border-radius:12px}
+
+/* ===== V32 · sondages et questions dans les stories ===== */
+.layer.l-poll,.layer.l-question{width:min(78%,300px);display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:18px;background:#fff;color:#0d1222;box-shadow:0 6px 20px rgba(0,0,0,.25);text-align:center;font-size:max(11px,calc(var(--s,30) * .125cqw));pointer-events:auto;text-shadow:none;text-transform:none;letter-spacing:0}
+.lp-q,.lq-q{font-weight:800;font-size:1.08em;line-height:1.2}
+.lp-o{position:relative;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:12px;background:#eef1f8;color:#0d1222;overflow:hidden;text-align:left;font-weight:600}
+.lp-o i{position:absolute;inset:0 auto 0 0;background:rgba(31,75,255,.22)}.lp-o.on i{background:rgba(255,46,147,.35)}
+.lp-o span,.lp-o em{position:relative;font-style:normal}
+.lq-row{display:flex;gap:6px}.lq-in{flex:1;min-width:0;padding:9px 12px;border-radius:12px;border:1.5px solid #cfd6e6;font:inherit;font-size:14px;color:#0d1222;background:#f6f8fc}
+.lq-go{padding:0 12px;border-radius:12px;background:var(--grad,#ff2e93);color:#fff;font-weight:700}
+.lq-in{font-weight:500}

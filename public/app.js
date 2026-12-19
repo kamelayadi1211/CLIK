@@ -2272,6 +2272,32 @@ function placeLayer(el, l) {
   el.style.setProperty('--s', num(l.s, 10)); el.style.setProperty('--c', safeColor(l.color));
   el.style.transform = `translate(-50%,-50%) rotate(${num(l.r, 0)}deg)`;
 }
+function pollLayer(el, l, o) {
+  const st = o.story, live = st && !o.edit;
+  const paint = () => {
+    const p = st?.poll || { counts: [], mine: -1 }, show = live && (o.mine || p.mine >= 0), total = (p.counts || []).reduce((a, b) => a + (b || 0), 0);
+    el.replaceChildren(h('div', { class: 'lp-q', text: l.text }), ...(l.o || []).map((txt, i) => {
+      const n = (p.counts || [])[i] || 0, pct = total ? Math.round(n / total * 100) : 0;
+      return h('button', { type: 'button', class: 'lp-o' + (p.mine === i ? ' on' : ''), onclick: e => { e.stopPropagation(); if (!live || o.mine) return; vote(i); } },
+        show ? h('i', { style: `width:${pct}%` }) : null, h('span', { text: txt }), show ? h('em', { text: pct + '%' }) : null);
+    }));
+  };
+  const vote = async i => { try { const r = await api('/api/stories/vote', { id: st.id, opt: i }); st.poll = { counts: r.counts, mine: r.mine }; paint(); } catch (ex) { toast(ex.message); } };
+  paint();
+}
+function questionLayer(el, l, o) {
+  const st = o.story, live = st && !o.edit && !o.mine;
+  el.append(h('div', { class: 'lq-q', text: l.text }));
+  if (!live) return;
+  const inp = h('input', { class: 'lq-in', placeholder: EN ? 'Type your answer…' : 'Écris ta réponse…', maxlength: 300, onclick: e => e.stopPropagation(), onpointerdown: e => e.stopPropagation() });
+  const go = h('button', { type: 'button', class: 'lq-go', text: EN ? 'Send' : 'Envoyer', onclick: e => {
+    e.stopPropagation(); const v = inp.value.trim(); if (!v || !sv) return;
+    const g = stories[sv.gi];
+    socket.emit('msg:send', { to: g.user.id, body: '❓ ' + l.text + '\n' + v, ref: { k: 'story', id: st.id } }, res => { if (res?.error) toast(res.error); else { toast(EN ? 'Answer sent' : 'Réponse envoyée'); inp.value = ''; inp.disabled = go.disabled = true; } });
+  } });
+  inp.onfocus = () => { if (sv && !sv.paused) togglePause(); }; 
+  el.append(h('div', { class: 'lq-row' }, inp, go));
+}
 function layerEl(l, o = {}) {
   const st = String(l.style || '').replace(/[^a-z]/g, '');
   const el = h('div', { class: `layer l-${String(l.t).replace(/[^a-z]/g, '')}${st ? ' st-' + st : ''}` });
@@ -2279,6 +2305,8 @@ function layerEl(l, o = {}) {
   placeLayer(el, l);
   if (l.t === 'icon') { if (ICONSET[l.name]) el.innerHTML = ICONSET[l.name]; }       // dessins fixes de l'application
   else if (l.t === 'img') el.append(h('img', { src: l.local || mu(l.media), alt: '', draggable: 'false' }));
+  else if (l.t === 'poll') pollLayer(el, l, o);
+  else if (l.t === 'question') questionLayer(el, l, o);
   else el.textContent = l.t === 'mention' ? '@' + l.text : l.text;
   if (l.t === 'mention' && !o.edit) el.onclick = e => { e.stopPropagation(); closeOverlays(); openProfile(l.text, 'x', { id: l.uid, username: l.text, name: l.text }); };
   return el;
@@ -2377,7 +2405,7 @@ function showStory() {
   const box = $('story-media'); box.replaceChildren();
   const meta = st.meta || {};
   ambient($('story'), st.kind === 'image' && st.media ? 'url(' + mu(st.media) + ') center/cover' : (st.media ? BGS[14] : (BGS[meta.bg] || BGS[0])));
-  const frame = renderFrame({ media: st.media, kind: st.kind, meta: { ...meta, ar: meta.ar || .5625 } });
+  const frame = renderFrame({ media: st.media, kind: st.kind, meta: { ...meta, ar: meta.ar || .5625 } }, { story: st, mine: mineStory });
   box.append(frame);
   box.parentNode.querySelectorAll('.music-chip').forEach(n => n.remove());
   if (meta.music) { $('story').append(musicChip(meta.music, 'spin')); startMusic(meta.music); }
@@ -2831,7 +2859,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-7';
+const VERSION = '2026.12.19-8';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
