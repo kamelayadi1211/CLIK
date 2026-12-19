@@ -51,6 +51,7 @@ const ICONS = {
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>',
   msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
+  group: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
   block: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   flag: '<path d="M5 21V4m0 0h11l-2 4 2 4H5"/>',
@@ -335,6 +336,7 @@ async function enter(user, pre, fresh) {
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
   refreshPush();
   try { await loadConvos(pre); } catch {}
+  loadGroups();
   warmUp(); loadStreaks();
   setTab('messages');
   if (matchMedia('(min-width:821px)').matches && convos.size) openChat([...convos.values()][0].user.id);
@@ -445,6 +447,16 @@ function connect() {
     }
     if (tab === 'messages') renderList();
   });
+  socket.on('gmsg:new', onGroupMsg);
+  socket.on('gmsg:deleted', ({ id, group_id }) => {
+    if (gOpen && gOpen.gid === group_id) { const m = gOpen.msgs.find(x => x.id === id); if (m) { m.deleted = 1; m.body = ''; paintGroup(false); } }
+    const g = groups.get(group_id); if (g?.last?.id === id) { g.last.deleted = 1; g.last.body = ''; if (tab === 'messages') renderList(); }
+  });
+  socket.on('group:update', async ({ id, removed }) => {
+    if (removed) { if (gOpen?.gid === id) { closeGroupPage(); toast(EN ? 'You’re no longer in this group.' : 'Tu n’es plus dans ce groupe.'); } groups.delete(id); if (tab === 'messages') renderList(); return; }
+    await loadGroups();
+    if (gOpen?.gid === id) { try { const d = await api('/api/groups/' + id); gOpen.group = d.group; gOpen.members = d.members; gOpen.msgs = d.messages; gOpen.page.page.querySelector('h2').textContent = d.group.name; paintGroup(false); } catch {} }
+  });
   socket.on('msg:poll', ({ id, votes }) => {
     for (const [pid, list] of threads) { const m = list.find(x => x.id === id); if (!m) continue; m.votes = votes; if (chatId === pid) renderThread(true); }
   });
@@ -488,7 +500,7 @@ async function loadConvos(pre) {
 }
 const sortedConvos = () => [...convos.values()].sort((a, b) => (pinnedChat(b.user.id) - pinnedChat(a.user.id)) || ((b.last?.id || 0) - (a.last?.id || 0)));
 function updateBadges() {
-  const n = [...convos.values()].reduce((s, c) => s + (c.unread || 0), 0);
+  const n = [...convos.values()].reduce((s, c) => s + (c.unread || 0), 0) + [...groups.values()].reduce((s, g) => s + (g.muted ? 0 : g.unread || 0), 0);
   document.title = n ? `(${n}) Clik` : 'Clik';
   const b = $('tab-badge'); b.hidden = !n; b.textContent = n > 99 ? '99+' : n;
 }
@@ -506,20 +518,22 @@ function previewOf(c) {
 function renderList() {
   if (tab !== 'messages') return;
   const q = $('search').value.trim().toLowerCase().replace(/^@/, '');
-  $('side-label').textContent = 'Discussions';
-  const items = sortedConvos().filter(c => !q || (c.user.name + ' ' + c.user.username).toLowerCase().includes(q));
+  $('side-label').textContent = EN ? 'Chats' : 'Discussions';
+  const dms = sortedConvos().filter(c => !q || (c.user.name + ' ' + c.user.username).toLowerCase().includes(q)).map(c => ({ t: 'dm', c, pin: pinnedChat(c.user.id), ts: c.last?.created || 0 }));
+  const gs = [...groups.values()].filter(g => !q || g.name.toLowerCase().includes(q)).map(g => ({ t: 'g', g, pin: false, ts: g.last?.created || 0 }));
+  const items = [...dms, ...gs].sort((a, b) => (b.pin - a.pin) || (b.ts - a.ts));
   const list = $('list');
   if (!items.length) {
     list.replaceChildren(h('div', { class: 'hint-box' },
       h('p', { text: q ? 'Aucune discussion avec ce nom.' : 'Aucune discussion pour l’instant.' }),
       h('button', { class: 'btn-small primary', text: 'Trouver quelqu’un', onclick: () => setTab('discover') })));
   } else {
-    list.replaceChildren(...items.map(c => h('button', { class: 'row', 'aria-current': String(chatId === c.user.id), onclick: () => openChat(c.user.id) },
+    list.replaceChildren(...items.map(it => it.t === 'g' ? groupRow(it.g) : (c => h('button', { class: 'row', 'aria-current': String(chatId === c.user.id), onclick: () => openChat(c.user.id) },
       avatar(c.user),
       h('div', { class: 'row-main' },
         h('div', { class: 'row-top' }, h('span', { class: 'row-name' }, c.user.name, vb(c.user), streakEl(c.user.id)), pinnedChat(c.user.id) ? h('span', { class: 'row-pin', 'aria-label': 'Épinglée' }, ic('pin', 13)) : null, c.last ? h('span', { class: 'row-time', text: fmtShort(c.last.created) }) : null),
         h('div', { class: 'row-sub' + (c.unread ? ' strong' : ''), text: previewOf(c) })),
-      c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null)));
+      c.unread ? h('span', { class: 'badge', text: c.unread > 99 ? '99+' : c.unread }) : null))(it.c)));
   }
   updateBadges(); saveSnap();
 }
@@ -1431,6 +1445,152 @@ function openPage(title, { left, right, onClose } = {}) {
   return { body, close, page };
 }
 
+/* ================= GROUPES ================= */
+const groups = new Map();      // id -> { id, name, role, muted, members, unread, last }
+let gOpen = null;              // { gid, list, group, members, msgs, page }
+async function loadGroups() {
+  try { const d = await api('/api/groups'); groups.clear(); d.groups.forEach(g => groups.set(g.id, g)); } catch {}
+  if (tab === 'messages') renderList(); else updateBadges();
+}
+function groupPreview(g) {
+  const m = g.last; if (!m) return EN ? 'New group' : 'Nouveau groupe';
+  if (m.deleted) return EN ? 'Message deleted' : 'Message supprimé';
+  if (m.kind === 'sys') return m.body;
+  const who = m.sender === me.id ? (EN ? 'You' : 'Toi') : (m.name || '').split(' ')[0];
+  return who + ' : ' + (m.kind === 'image' ? (EN ? 'Photo' : 'Photo') : m.kind === 'voice' ? (EN ? 'Voice message' : 'Message vocal') : m.body);
+}
+function groupAvatar(g, size = 46) {
+  const el = h('div', { class: 'av gav', style: `--s:${size}px;background:${colorFor(g.name)}` }, ic('group', Math.round(size * .5)));
+  return el;
+}
+function groupRow(g) {
+  return h('button', { class: 'row', 'aria-current': String(gOpen?.gid === g.id), onclick: () => openGroup(g.id) },
+    groupAvatar(g),
+    h('div', { class: 'row-main' },
+      h('div', { class: 'row-top' }, h('span', { class: 'row-name' }, g.name), g.last ? h('span', { class: 'row-time', text: fmtShort(g.last.created) }) : null),
+      h('div', { class: 'row-sub' + (g.unread ? ' strong' : ''), text: groupPreview(g) })),
+    g.unread && !g.muted ? h('span', { class: 'badge', text: g.unread > 99 ? '99+' : g.unread }) : null);
+}
+function newGroupModal() {
+  const name = h('input', { maxlength: 40, placeholder: EN ? 'Group name' : 'Nom du groupe' });
+  const picked = new Map();
+  const chips = h('div', { class: 'g-chips' });
+  const results = h('div', { class: 'g-results' });
+  const q = h('input', { placeholder: EN ? 'Search people' : 'Chercher des personnes', autocomplete: 'off' });
+  const paintChips = () => chips.replaceChildren(...[...picked.values()].map(u => h('button', { class: 'g-chip', text: u.name + ' ✕', onclick: () => { picked.delete(u.id); paintChips(); paintResults(base); } })));
+  let base = [...convos.values()].map(c => c.user);
+  const paintResults = list => { base = list; results.replaceChildren(...list.map(u => personRow(u, () => { picked.has(u.id) ? picked.delete(u.id) : picked.set(u.id, u); paintChips(); paintResults(list); }))); [...results.children].forEach((r, i) => r.classList.toggle('picked', picked.has(list[i].id))); };
+  paintResults(base);
+  let t; q.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const v = q.value.trim(); if (!v) return paintResults([...convos.values()].map(c => c.user)); try { paintResults((await api('/api/users?q=' + encodeURIComponent(v))).users); } catch {} }, 250); };
+  const go = h('button', { class: 'btn-small primary', text: EN ? 'Create' : 'Créer', onclick: async () => {
+    if (!name.value.trim()) return toast(EN ? 'Give the group a name.' : 'Donne un nom au groupe.');
+    if (!picked.size) return toast(EN ? 'Add at least one person.' : 'Ajoute au moins une personne.');
+    go.disabled = true;
+    try { const r = await api('/api/groups', { name: name.value.trim(), members: [...picked.keys()] }); closeModal(); await loadGroups(); openGroup(r.id); } catch (ex) { toast(ex.message); go.disabled = false; }
+  } });
+  openModal(h('h3', { text: EN ? 'New group' : 'Nouveau groupe' }), name, chips, q, results,
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), go));
+}
+async function openGroup(gid) {
+  closeModal();
+  if (gOpen) gOpen.page.close();
+  const pg = openPage('…', { left: h('button', { class: 'icon-btn', 'aria-label': EN ? 'Back' : 'Retour', onclick: () => closeGroupPage() }, ic('back', 22)), right: h('button', { class: 'icon-btn', 'aria-label': EN ? 'Group info' : 'Infos du groupe', onclick: () => groupInfo() }, ic('more', 22)), onClose: () => { gOpen = null; if (tab === 'messages') renderList(); } });
+  pg.body.className = 'pg-body g-body';
+  const list = h('div', { class: 'gmsgs' }), input = h('input', { class: 'g-input', placeholder: EN ? 'Message' : 'Message', maxlength: 2000, autocomplete: 'off' });
+  const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
+  const send = () => { const v = input.value.trim(); if (!v) return; input.value = ''; socket.emit('gmsg:send', { gid, body: v }, r => { if (r?.error) toast(r.error); }); };
+  input.onkeydown = e => { if (e.key === 'Enter') send(); };
+  file.onchange = async () => {
+    const f = file.files[0]; file.value = ''; if (!f) return;
+    try { toast(EN ? 'Sending photo…' : 'Envoi de la photo…'); const p = await prepareImage(f); const r = await uploadMedia(p.blob); socket.emit('gmsg:send', { gid, kind: 'image', body: JSON.stringify({ id: r.id, w: p.w, h: p.h }) }, x => { if (x?.error) toast(x.error); }); } catch (ex) { toast(ex.message || 'Erreur'); }
+  };
+  pg.body.replaceChildren(list, h('div', { class: 'g-composer' }, h('button', { class: 'icon-btn', 'aria-label': 'Photo', onclick: () => file.click() }, ic('photo', 22)), input, h('button', { class: 'icon-btn g-send', 'aria-label': EN ? 'Send' : 'Envoyer', onclick: send }, ic('send', 20)), file));
+  gOpen = { gid, list, page: pg, group: null, members: [], msgs: [] };
+  try {
+    const d = await api('/api/groups/' + gid);
+    gOpen.group = d.group; gOpen.members = d.members; gOpen.msgs = d.messages; gOpen.more = d.more;
+    pg.page.querySelector('h2').textContent = d.group.name;
+    paintGroup(); const g = groups.get(gid); if (g) { g.unread = 0; g.name = d.group.name; } updateBadges(); renderList();
+    if (isDesktop()) input.focus();
+  } catch (ex) { toast(ex.message); closeGroupPage(); }
+}
+function closeGroupPage() { if (gOpen) { const p = gOpen.page; gOpen = null; p.close(); } }
+function gBubble(m, prev) {
+  const nodes = [];
+  if (!prev || new Date(prev.created).toDateString() !== new Date(m.created).toDateString()) nodes.push(h('div', { class: 'day', text: fmtDay(m.created) }));
+  if (m.kind === 'sys') { nodes.push(h('div', { class: 'callmsg g-sys' }, h('span', { text: m.body }))); return nodes; }
+  const mine = m.sender === me.id, side = mine ? 'me' : 'them';
+  const showName = !mine && (!prev || prev.sender !== m.sender || prev.kind === 'sys');
+  let bubble;
+  if (m.deleted) bubble = h('div', { class: `bubble deleted ${side}`, text: EN ? 'Message deleted' : 'Message supprimé' });
+  else if (m.kind === 'image') { const b = parse(m); bubble = h('div', { class: `bubble image ${side}` }, h('button', { 'aria-label': 'Photo', onclick: () => openLightbox(mu(b.id)) }, h('img', { src: mu(b.id), alt: 'Photo', loading: 'lazy', width: b.w || null, height: b.h || null }))); }
+  else bubble = h('div', { class: `bubble ${side}`, title: fmtTime(m.created) }, ...rich(m.body));
+  const row = h('div', { class: `mrow ${side}`, 'data-id': m.id });
+  if (showName && m.from) row.append(h('div', { class: 'g-who' }, m.from.name, vb(m.from)));
+  const line = h('div', { class: 'mline' }, bubble);
+  if (!m.deleted && (mine || ['owner', 'admin'].includes(gOpen?.group?.role))) {
+    row.oncontextmenu = e => { e.preventDefault(); gDelete(m); };
+    line.append(h('button', { class: 'more', 'aria-label': EN ? 'Delete' : 'Supprimer', onclick: e => { e.stopPropagation(); gDelete(m); } }, ic('trash', 15)));
+  }
+  row.append(line);
+  nodes.push(row); return nodes;
+}
+async function gDelete(m) {
+  if (!await confirmModal(EN ? 'Delete this message?' : 'Supprimer ce message ?', EN ? 'It disappears for everyone in the group.' : 'Il disparaît pour tout le monde dans le groupe.', EN ? 'Delete' : 'Supprimer', true)) return;
+  try { await api('/api/groups/messages/delete', { id: m.id }); } catch (ex) { toast(ex.message); }
+}
+function paintGroup(stick = true) {
+  if (!gOpen) return;
+  const nodes = []; gOpen.msgs.forEach((m, i) => nodes.push(...gBubble(m, gOpen.msgs[i - 1])));
+  gOpen.list.replaceChildren(...nodes);
+  if (stick) gOpen.list.scrollTop = gOpen.list.scrollHeight;
+}
+function groupInfo() {
+  if (!gOpen?.group) return;
+  const { gid, group, members } = gOpen, staff = ['owner', 'admin'].includes(group.role), isOwner = group.role === 'owner';
+  const pg = openPage(EN ? 'Group info' : 'Infos du groupe');
+  const body = pg.body, fresh = async () => { const d = await api('/api/groups/' + gid); gOpen.group = d.group; gOpen.members = d.members; gOpen.msgs = d.messages; paintGroup(false); groupInfo(); pg.close(); };
+  const roleTag = r => r === 'owner' ? (EN ? 'Creator' : 'Créateur') : r === 'admin' ? 'Admin' : '';
+  body.replaceChildren(
+    h('div', { class: 'g-head' }, groupAvatar(group, 84), h('h3', { text: group.name }), h('p', { class: 'muted', text: members.length + (EN ? ' members' : ' membres') })),
+    h('div', { class: 's-group' },
+      staff ? sRow({ icon: 'edit', color: TILE.blue, title: EN ? 'Rename group' : 'Renommer le groupe', onclick: async () => { const v = prompt(EN ? 'New name' : 'Nouveau nom', group.name); if (v && v.trim()) { try { await api('/api/groups/' + gid + '/rename', { name: v }); pg.close(); await loadGroups(); gOpen.page.page.querySelector('h2').textContent = v.trim(); gOpen.group.name = v.trim(); } catch (ex) { toast(ex.message); } } } }) : null,
+      staff ? sRow({ icon: 'userplus', color: TILE.green, title: EN ? 'Add people' : 'Ajouter des personnes', onclick: () => addMembersModal(pg) }) : null,
+      sRow({ icon: 'bellx', color: TILE.orange, title: EN ? 'Mute notifications' : 'Couper les notifications', right: switchBtn(!!group.muted, async v => { try { await api('/api/groups/' + gid + '/mute', { on: v }); group.muted = v; const g = groups.get(gid); if (g) g.muted = v; } catch (ex) { toast(ex.message); } }, 'Mute') })),
+    h('h4', { class: 'g-sub', text: EN ? 'Members' : 'Membres' }),
+    h('div', { class: 's-group' }, ...members.map(u => h('div', { class: 'prow g-mem' }, avatar(u), h('div', { class: 'row-main' }, h('div', { class: 'row-name' }, u.name, vb(u), roleTag(u.role) ? h('span', { class: 'pill blue', text: roleTag(u.role) }) : null), h('div', { class: 'row-sub', text: '@' + u.username })),
+      u.id !== me.id && staff && u.role !== 'owner' && !(u.role === 'admin' && !isOwner) ? h('button', { class: 'btn-small', text: EN ? 'Remove' : 'Retirer', onclick: async () => { if (!await confirmModal((EN ? 'Remove ' : 'Retirer ') + u.name + ' ?', '', EN ? 'Remove' : 'Retirer', true)) return; try { await api('/api/groups/' + gid + '/remove', { id: u.id }); await fresh(); } catch (ex) { toast(ex.message); } } }) : null,
+      isOwner && u.id !== me.id ? h('button', { class: 'btn-small', text: u.role === 'admin' ? (EN ? 'Remove admin' : 'Retirer admin') : (EN ? 'Make admin' : 'Nommer admin'), onclick: async () => { try { await api('/api/groups/' + gid + '/admin', { id: u.id, on: u.role !== 'admin' }); await fresh(); } catch (ex) { toast(ex.message); } } }) : null))),
+    h('div', { class: 's-group' },
+      sRow({ icon: 'logout', color: TILE.red, title: EN ? 'Leave group' : 'Quitter le groupe', danger: true, onclick: async () => { if (!await confirmModal(EN ? 'Leave this group?' : 'Quitter ce groupe ?', '', EN ? 'Leave' : 'Quitter', true)) return; try { await api('/api/groups/' + gid + '/leave', {}); pg.close(); closeGroupPage(); groups.delete(gid); renderList(); } catch (ex) { toast(ex.message); } } }),
+      isOwner ? sRow({ icon: 'trash', color: TILE.red, title: EN ? 'Delete group' : 'Supprimer le groupe', danger: true, onclick: async () => { if (!await confirmModal(EN ? 'Delete this group for everyone?' : 'Supprimer ce groupe pour tout le monde ?', '', EN ? 'Delete' : 'Supprimer', true)) return; try { await api('/api/groups/' + gid + '/delete', {}); pg.close(); closeGroupPage(); groups.delete(gid); renderList(); } catch (ex) { toast(ex.message); } } }) : null));
+}
+function addMembersModal(infoPg) {
+  const picked = new Map(), have = new Set(gOpen.members.map(u => u.id));
+  const results = h('div', { class: 'g-results' }), q = h('input', { placeholder: EN ? 'Search people' : 'Chercher des personnes', autocomplete: 'off' });
+  const paint = list => { const l = list.filter(u => !have.has(u.id)); results.replaceChildren(...l.map(u => { const r = personRow(u, () => { picked.has(u.id) ? picked.delete(u.id) : picked.set(u.id, u); r.classList.toggle('picked', picked.has(u.id)); }); r.classList.toggle('picked', picked.has(u.id)); return r; })); };
+  paint([...convos.values()].map(c => c.user));
+  let t; q.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const v = q.value.trim(); if (!v) return paint([...convos.values()].map(c => c.user)); try { paint((await api('/api/users?q=' + encodeURIComponent(v))).users); } catch {} }, 250); };
+  openModal(h('h3', { text: EN ? 'Add people' : 'Ajouter des personnes' }), q, results,
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }),
+      h('button', { class: 'btn-small primary', text: EN ? 'Add' : 'Ajouter', onclick: async () => { if (!picked.size) return closeModal(); try { await api('/api/groups/' + gOpen.gid + '/add', { ids: [...picked.keys()] }); closeModal(); infoPg.close(); const d = await api('/api/groups/' + gOpen.gid); gOpen.members = d.members; gOpen.msgs = d.messages; paintGroup(false); groupInfo(); } catch (ex) { toast(ex.message); } } })));
+}
+function onGroupMsg(m) {
+  const g = groups.get(m.group_id);
+  if (!g) { loadGroups(); return; }
+  const mine = m.sender === me.id;
+  g.last = { id: m.id, sender: m.sender, kind: m.kind, body: m.body, created: m.created, deleted: 0, name: m.from?.name };
+  if (gOpen && gOpen.gid === m.group_id) {
+    if (!gOpen.msgs.some(x => x.id === m.id)) { const near = gOpen.list.scrollHeight - gOpen.list.scrollTop - gOpen.list.clientHeight < 140; gOpen.msgs.push(m); paintGroup(near || mine); }
+    if (!document.hidden && !mine) api('/api/groups/' + m.group_id + '/read', {}).catch(() => {});
+    g.unread = 0;
+  } else if (!mine && m.kind !== 'sys') {
+    g.unread = (g.unread || 0) + 1;
+    if (!g.muted) { ping(); notify({ name: g.name }, groupPreview(g)); }
+  }
+  if (tab === 'messages') renderList(); else updateBadges();
+}
+
 /* ================= ACTIVITÉ (le cœur) ================= */
 let actCount = 0;
 function setActBadge(n) {
@@ -1441,7 +1601,8 @@ function setActBadge(n) {
 const bumpAct = () => setActBadge(actCount + 1);
 (function mountActBtn() {
   const btn = h('button', { id: 'act-btn', class: 'icon-btn', 'aria-label': 'Activité', onclick: () => openActivity() }, ic('heart', 24), h('span', { class: 'act-badge', hidden: true }));
-  document.querySelector('#side .side-head').append(btn);
+  const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('group', 24));
+  document.querySelector('#side .side-head').append(gb, btn);
 })();
 function actText(it) {
   switch (it.kind) {
@@ -2670,7 +2831,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-6';
+const VERSION = '2026.12.19-7';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
@@ -2713,7 +2874,7 @@ addEventListener('wheel', e => {
   if (e.target.closest && e.target.closest('.reels-feed,.cam,.story-view')) return;
   const vis = el => el && el.offsetParent !== null && el.scrollHeight > el.clientHeight && can(el);
   const pgs = [...document.querySelectorAll('.pg .pg-body')].reverse(), modal = document.querySelector('.modal-card');
-  const t = [modal, ...pgs, ...document.querySelectorAll('.pane:not([hidden])'), ...document.querySelectorAll('.msgs')].find(vis);
+  const t = [modal, ...document.querySelectorAll('.gmsgs'), ...pgs, ...document.querySelectorAll('.pane:not([hidden])'), ...document.querySelectorAll('.msgs')].find(vis);
   if (t) { t.scrollTop += e.deltaY; e.preventDefault(); }
 }, { passive: false });
 

@@ -92,6 +92,14 @@ function throttled(ip) {
   return a.n > 20;
 }
 
+
+async function groupMembers(env, gid) { return (await env.DB.prepare('SELECT user_id FROM group_members WHERE group_id = ?').bind(gid).all()).results.map(r => r.user_id); }
+async function groupPing(env, gid, type, payload) { for (const uid of await groupMembers(env, gid)) { try { await hub(env).notify(uid, type, payload); } catch {} } }
+async function groupSys(env, gid, text) {
+  const msg = await env.DB.prepare("INSERT INTO group_messages(group_id, sender, kind, body, created) VALUES (?, 0, 'sys', ?, ?) RETURNING *").bind(gid, text, now()).first();
+  await groupPing(env, gid, 'gmsg:new', { ...msg, from: null });
+}
+
 const buckets = new Map();
 function rate(key, max, ms) {                       // anti-spam : max actions par fenêtre de temps (mémoire de l'instance)
   const t = now(), b = buckets.get(key);
@@ -303,6 +311,8 @@ async function eraseUser(env, id) {
       db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
       db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
+      db.prepare('DELETE FROM group_members WHERE user_id = ?').bind(id),
+      db.prepare('UPDATE group_messages SET deleted = 1, body = \'\' WHERE sender = ?').bind(id),
       db.prepare('DELETE FROM follows WHERE follower = ?1 OR followee = ?1').bind(id),
       db.prepare('DELETE FROM blocks WHERE blocker = ?1 OR blocked = ?1').bind(id),
       db.prepare('DELETE FROM close_friends WHERE owner = ?1 OR friend = ?1').bind(id),
@@ -1135,6 +1145,135 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+
+  /* ----- groupes ----- */
+  if (path === '/api/groups' && req.method === 'GET') {
+    const { results } = await db.prepare(`
+      SELECT g.id, g.name, g.owner, gm.role, gm.muted, gm.last_read,
+        (SELECT COUNT(*) FROM group_members WHERE group_id = g.id) AS members,
+        (SELECT COUNT(*) FROM group_messages WHERE group_id = g.id AND id > gm.last_read AND sender != ?1 AND deleted = 0 AND kind != 'sys') AS unread,
+        (SELECT json_object('id', m.id, 'sender', m.sender, 'kind', m.kind, 'body', m.body, 'created', m.created, 'deleted', m.deleted, 'name', (SELECT name FROM users WHERE id = m.sender))
+           FROM group_messages m WHERE m.group_id = g.id ORDER BY m.id DESC LIMIT 1) AS last
+      FROM group_members gm JOIN groups g ON g.id = gm.group_id WHERE gm.user_id = ?1`).bind(me.id).all();
+    return json({ groups: results.map(r => ({ id: r.id, name: r.name, owner: r.owner, role: r.role, muted: !!r.muted, members: r.members, unread: r.unread, last: r.last ? JSON.parse(r.last) : null })) });
+  }
+  if (path === '/api/groups' && req.method === 'POST') {
+    if (rate('gcreate:' + me.id, 10, 3600e3)) return TOO_FAST();
+    const name = String(body.name || '').trim().slice(0, 40);
+    if (!name) return err('Donne un nom au groupe.', 400);
+    const ids = [...new Set((Array.isArray(body.members) ? body.members : []).map(Number).filter(x => x > 0 && x !== me.id))].slice(0, 49);
+    if (!ids.length) return err('Ajoute au moins une personne.', 400);
+    const ok = [];
+    for (const id of ids) {
+      const u = await db.prepare('SELECT id FROM users WHERE id = ? AND suspended = 0').bind(id).first();
+      if (u && !(await db.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(me.id, id).first())) ok.push(id);
+    }
+    if (!ok.length) return err('Impossible d’ajouter ces personnes.', 400);
+    const g = await db.prepare('INSERT INTO groups(name, owner, created) VALUES (?,?,?) RETURNING id').bind(name, me.id, now()).first();
+    await db.batch([db.prepare("INSERT INTO group_members(group_id, user_id, role, joined) VALUES (?,?, 'owner', ?)").bind(g.id, me.id, now()), ...ok.map(id => db.prepare("INSERT INTO group_members(group_id, user_id, role, joined) VALUES (?,?, 'member', ?)").bind(g.id, id, now()))]);
+    await groupSys(env, g.id, `${me.name} a créé le groupe`);
+    await groupPing(env, g.id, 'group:update', { id: g.id });
+    return json({ id: g.id });
+  }
+  m = path.match(/^\/api\/groups\/(\d+)(?:\/(\w+))?$/);
+  if (m) {
+    const gid = Number(m[1]), act = m[2] || '';
+    const mem = await db.prepare('SELECT * FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, me.id).first();
+    if (!mem) return err('Groupe introuvable.', 404);
+    const group = await db.prepare('SELECT * FROM groups WHERE id = ?').bind(gid).first();
+    const staff = mem.role === 'owner' || mem.role === 'admin';
+    if (!act && req.method === 'GET') {
+      const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
+      const [{ results: msgs }, { results: members }] = await db.batch([
+        db.prepare(`SELECT gm.id, gm.group_id, gm.sender, gm.kind, gm.body, gm.created, gm.deleted, u.username, u.name, u.avatar, u.verified, u.vstyle FROM group_messages gm LEFT JOIN users u ON u.id = gm.sender WHERE gm.group_id = ? AND gm.id < ? ORDER BY gm.id DESC LIMIT 60`).bind(gid, before),
+        db.prepare('SELECT u.id, u.username, u.name, u.avatar, u.verified, u.vstyle, gm.role FROM group_members gm JOIN users u ON u.id = gm.user_id WHERE gm.group_id = ? ORDER BY gm.joined').bind(gid)]);
+      const last = msgs[0]?.id || 0;
+      if (before === Number.MAX_SAFE_INTEGER && last > mem.last_read) await db.prepare('UPDATE group_members SET last_read = ? WHERE group_id = ? AND user_id = ?').bind(last, gid, me.id).run();
+      return json({
+        group: { id: gid, name: group.name, owner: group.owner, role: mem.role, muted: !!mem.muted },
+        members: members.map(u => ({ ...publicUser(u), role: u.role })),
+        messages: msgs.reverse().map(x => ({ id: x.id, group_id: gid, sender: x.sender, kind: x.kind, body: x.deleted ? '' : x.body, created: x.created, deleted: x.deleted, from: x.username ? publicUser({ id: x.sender, username: x.username, name: x.name, avatar: x.avatar, verified: x.verified, vstyle: x.vstyle }) : null })),
+        more: msgs.length === 60,
+      });
+    }
+    if (act === 'read' && req.method === 'POST') {
+      await db.prepare('UPDATE group_members SET last_read = (SELECT COALESCE(MAX(id), 0) FROM group_messages WHERE group_id = ?1) WHERE group_id = ?1 AND user_id = ?2').bind(gid, me.id).run();
+      return json({ ok: true });
+    }
+    if (act === 'mute' && req.method === 'POST') {
+      await db.prepare('UPDATE group_members SET muted = ? WHERE group_id = ? AND user_id = ?').bind(body.on ? 1 : 0, gid, me.id).run();
+      return json({ muted: !!body.on });
+    }
+    if (act === 'rename' && req.method === 'POST') {
+      if (!staff) return err('Réservé aux admins du groupe.', 403);
+      const name = String(body.name || '').trim().slice(0, 40); if (!name) return err('Donne un nom au groupe.', 400);
+      await db.prepare('UPDATE groups SET name = ? WHERE id = ?').bind(name, gid).run();
+      await groupSys(env, gid, `${me.name} a renommé le groupe « ${name} »`); await groupPing(env, gid, 'group:update', { id: gid });
+      return json({ ok: true });
+    }
+    if (act === 'add' && req.method === 'POST') {
+      if (!staff) return err('Réservé aux admins du groupe.', 403);
+      const cnt = (await db.prepare('SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?').bind(gid).first()).n;
+      const ids = [...new Set((Array.isArray(body.ids) ? body.ids : []).map(Number).filter(x => x > 0))].slice(0, 50 - cnt);
+      const names = [];
+      for (const id of ids) {
+        const u = await db.prepare('SELECT id, name FROM users WHERE id = ? AND suspended = 0').bind(id).first();
+        if (!u || await db.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(me.id, id).first()) continue;
+        const r = await db.prepare("INSERT OR IGNORE INTO group_members(group_id, user_id, role, joined, last_read) VALUES (?,?, 'member', ?, (SELECT COALESCE(MAX(id), 0) FROM group_messages WHERE group_id = ?))").bind(gid, id, now(), gid).run();
+        if (r.meta.changes) names.push(u.name);
+      }
+      if (names.length) { await groupSys(env, gid, `${me.name} a ajouté ${names.join(', ')}`); await groupPing(env, gid, 'group:update', { id: gid }); }
+      return json({ added: names.length });
+    }
+    if (act === 'remove' && req.method === 'POST') {
+      const target = Number(body.id);
+      if (!staff) return err('Réservé aux admins du groupe.', 403);
+      const t = await db.prepare('SELECT role FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, target).first();
+      if (!t || t.role === 'owner' || target === me.id) return err('Impossible de retirer cette personne.', 400);
+      if (t.role === 'admin' && mem.role !== 'owner') return err('Seul le créateur peut retirer un admin.', 403);
+      const u = await db.prepare('SELECT name FROM users WHERE id = ?').bind(target).first();
+      await groupPing(env, gid, 'group:update', { id: gid });
+      await db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, target).run();
+      await hub(env).notify(target, 'group:update', { id: gid, removed: true });
+      await groupSys(env, gid, `${me.name} a retiré ${u?.name || 'quelqu’un'}`);
+      return json({ ok: true });
+    }
+    if (act === 'admin' && req.method === 'POST') {
+      if (mem.role !== 'owner') return err('Seul le créateur peut nommer des admins.', 403);
+      const t = await db.prepare('SELECT role FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, Number(body.id)).first();
+      if (!t || t.role === 'owner') return err('Impossible.', 400);
+      await db.prepare('UPDATE group_members SET role = ? WHERE group_id = ? AND user_id = ?').bind(body.on ? 'admin' : 'member', gid, Number(body.id)).run();
+      await groupPing(env, gid, 'group:update', { id: gid });
+      return json({ ok: true });
+    }
+    if (act === 'leave' && req.method === 'POST') {
+      await db.prepare('DELETE FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, me.id).run();
+      const left = (await db.prepare('SELECT COUNT(*) AS n FROM group_members WHERE group_id = ?').bind(gid).first()).n;
+      if (!left) { await db.batch([db.prepare('DELETE FROM groups WHERE id = ?').bind(gid), db.prepare('DELETE FROM group_messages WHERE group_id = ?').bind(gid)]); return json({ ok: true }); }
+      if (mem.role === 'owner') {
+        const next = await db.prepare("SELECT user_id FROM group_members WHERE group_id = ? ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined LIMIT 1").bind(gid).first();
+        await db.batch([db.prepare("UPDATE group_members SET role = 'owner' WHERE group_id = ? AND user_id = ?").bind(gid, next.user_id), db.prepare('UPDATE groups SET owner = ? WHERE id = ?').bind(next.user_id, gid)]);
+      }
+      await groupSys(env, gid, `${me.name} a quitté le groupe`); await groupPing(env, gid, 'group:update', { id: gid });
+      return json({ ok: true });
+    }
+    if (act === 'delete' && req.method === 'POST') {
+      if (mem.role !== 'owner') return err('Seul le créateur peut supprimer le groupe.', 403);
+      await groupPing(env, gid, 'group:update', { id: gid, removed: true });
+      await db.batch([db.prepare('DELETE FROM group_messages WHERE group_id = ?').bind(gid), db.prepare('DELETE FROM group_members WHERE group_id = ?').bind(gid), db.prepare('DELETE FROM groups WHERE id = ?').bind(gid)]);
+      return json({ ok: true });
+    }
+  }
+  if (path === '/api/groups/messages/delete' && req.method === 'POST') {
+    const msg = await db.prepare("SELECT gm.* FROM group_messages gm WHERE gm.id = ? AND gm.kind != 'sys'").bind(Number(body.id)).first();
+    if (!msg) return err('Message introuvable.', 404);
+    const mem = await db.prepare('SELECT role FROM group_members WHERE group_id = ? AND user_id = ?').bind(msg.group_id, me.id).first();
+    if (!mem || (msg.sender !== me.id && mem.role === 'member')) return err('Impossible.', 403);
+    await db.prepare("UPDATE group_messages SET deleted = 1, body = '' WHERE id = ?").bind(msg.id).run();
+    await groupPing(env, msg.group_id, 'gmsg:deleted', { id: msg.id, group_id: msg.group_id });
+    return json({ ok: true });
+  }
+
   /* ----- conversations et messages ----- */
   if (path === '/api/conversations') {
     const { results } = await db.prepare(`
@@ -1551,6 +1690,24 @@ export class Hub extends DurableObject {
         const msg = await this.saveMessage(me.id, to, kind, body, ref);
         ack({ ok: true, id: msg.id });
         if (!(await this.env.DB.prepare('SELECT 1 FROM mutes WHERE user_id = ? AND peer_id = ?').bind(to, me.id).first())) await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : kind === 'poll' ? '📊 Sondage' : '🎤 Message vocal', tag: 'msg-' + me.id });
+        return;
+      }
+      case 'gmsg:send': {
+        if (rate('gs:' + me.id, 40, 30000)) return ack({ error: 'Doucement ! Tu envoies trop vite.' });
+        const gid = Number(d.gid);
+        if (!(await this.env.DB.prepare('SELECT 1 FROM group_members WHERE group_id = ? AND user_id = ?').bind(gid, me.id).first())) return ack({ error: 'Message non envoyé.' });
+        const kind = ['image', 'voice'].includes(d.kind) ? d.kind : 'text';
+        const body = kind === 'text' ? String(d.body || '').trim().slice(0, 2000) : await this.cleanMedia(me, kind, d.body);
+        if (!body) return ack({ error: 'Message non envoyé.' });
+        const msg = await this.env.DB.prepare('INSERT INTO group_messages(group_id, sender, kind, body, created) VALUES (?,?,?,?,?) RETURNING *').bind(gid, me.id, kind, body, now()).first();
+        const g = await this.env.DB.prepare('SELECT name FROM groups WHERE id = ?').bind(gid).first();
+        const payload = { ...msg, from: await this.user(me.id) };
+        ack({ ok: true, id: msg.id });
+        const { results: mems } = await this.env.DB.prepare('SELECT user_id, muted FROM group_members WHERE group_id = ?').bind(gid).all();
+        for (const x of mems) {
+          this.sendTo(x.user_id, 'gmsg:new', payload);
+          if (x.user_id !== me.id && !x.muted) await this.maybePush(x.user_id, { title: g?.name || 'Groupe', body: me.name + ' : ' + (kind === 'text' ? body.slice(0, 100) : kind === 'image' ? '📷 Photo' : '🎤 Message vocal'), tag: 'grp-' + gid });
+        }
         return;
       }
       case 'vis': ws.serializeAttachment({ ...ws.deserializeAttachment(), vis: !!d.v }); return;

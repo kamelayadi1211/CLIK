@@ -230,6 +230,8 @@
   };
 
   const P = [
+    [/^(.+) a créé le groupe$/, '$1 created the group'], [/^(.+) a ajouté (.+)$/, '$1 added $2'], [/^(.+) a retiré (.+)$/, '$1 removed $2'],
+    [/^(.+) a quitté le groupe$/, '$1 left the group'], [/^(.+) a renommé le groupe « (.+) »$/, '$1 renamed the group “$2”'],
     [/^Attends encore (\d+) s avant de redemander un code\.$/, 'Wait $1 s before asking for another code.'],
     [/^Série : (\d+) jours?(.*)$/, (m, n, r) => 'Streak: ' + n + ' days' + (r ? ' — write today to keep it!' : '')],
     [/^(\d+) en commun$/, '$1 mutual'], [/^· (\d+) en commun$/, '· $1 mutual'],
