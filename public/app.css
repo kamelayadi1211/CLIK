@@ -1474,3 +1474,36 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 /* V29 · la molette marche partout sur les pages (pas seulement dans la colonne centrale) */
 .pg-body{max-width:none;margin:0;width:100%;padding-left:max(16px,calc((100% - 640px)/2));padding-right:max(16px,calc((100% - 640px)/2))}
 input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
+
+/* ===== V30 · mode sombre (Y2K de nuit) + libellé « modifié » ===== */
+.bubble .edited{opacity:.65;font-size:.72em;white-space:nowrap}
+:root[data-theme="y2k"][data-mode="dark"]{
+  --bg:#0a0e1c; --surface:#131a30; --ink:#eef2fb; --ink-2:#c6cfe6; --muted:#8e9ac0;
+  --line:#2b3558; --hover:#1b2442; --blue:#5b7bff; --blue-ink:#fff;
+  --chrome:linear-gradient(180deg,#2a3556 0%,#1d2744 45%,#121a33 55%,#222d4e 100%);
+  color-scheme:dark;
+}
+:root[data-theme="y2k"][data-mode="dark"] body::before{background:
+   radial-gradient(420px 420px at 4% 2%,rgba(255,46,147,.22),transparent 70%),
+   radial-gradient(380px 380px at 98% 100%,rgba(70,100,255,.3),transparent 70%),
+   linear-gradient(rgba(120,150,255,.07) 1px,transparent 1px) 0 0/28px 28px,
+   linear-gradient(90deg,rgba(120,150,255,.07) 1px,transparent 1px) 0 0/28px 28px}
+:root[data-theme="y2k"][data-mode="dark"] :is(.side,.main,.modal-card,.menu,.auth-box){border-color:#3a4772;box-shadow:5px 5px 0 #05070f}
+:root[data-theme="y2k"][data-mode="dark"] :is(.search,.bubble.them,.callmsg,.typing,.composer,.field input,.s-input,.modal-card textarea,.seg,.auth-form .field input){background:#1a2342;color:var(--ink);border-color:#3a4772}
+:root[data-theme="y2k"][data-mode="dark"] .composer input,:root[data-theme="y2k"][data-mode="dark"] .composer input:focus{background:#10172c;color:var(--ink);border-color:#3a4772}
+:root[data-theme="y2k"][data-mode="dark"] :is(.bubble,.chat-head,.side-head,.tabbar,.av,.btn-small,.composer,.composer .attach,.chat-head .icon-btn:not(.back),.send){border-color:#3a4772}
+:root[data-theme="y2k"][data-mode="dark"] .side-head{background:linear-gradient(180deg,#1b2442,var(--surface));border-color:#3a4772}
+:root[data-theme="y2k"][data-mode="dark"] .row:hover{background:var(--hover)}
+:root[data-theme="y2k"][data-mode="dark"] .row[aria-current="true"],:root[data-theme="y2k"][data-mode="dark"] .tabbar button[aria-current="true"],:root[data-theme="y2k"][data-mode="dark"] .seg button[aria-pressed="true"]{background:var(--blue)!important;color:#fff}
+:root[data-theme="y2k"][data-mode="dark"] .toast{background:#eef2fb;color:#0a0e1c}
+:root[data-theme="y2k"][data-mode="dark"] .btn-small{color:var(--ink)}
+:root[data-theme="y2k"][data-mode="dark"] .btn-small.primary,:root[data-theme="y2k"][data-mode="dark"] .btn-primary{color:#fff}
+:root[data-theme="y2k"][data-mode="dark"] .auth-title{color:var(--ink-2)}
+:root[data-theme="y2k"][data-mode="dark"] .wm-img{filter:drop-shadow(0 0 0 transparent)}
+:root[data-theme="y2k"][data-mode="dark"] .auth-box{background:transparent;border:0;box-shadow:none}
+:root[data-theme="y2k"][data-mode="dark"] .auth .tabs{background:#1a2342;border-color:#3a4772}
+:root[data-theme="y2k"][data-mode="dark"] .auth .tabs::before{background:var(--blue)}
+:root[data-theme="y2k"][data-mode="dark"] .auth .tabs button{color:var(--muted)}
+:root[data-theme="y2k"][data-mode="dark"] .auth .tabs button[aria-selected="true"]{color:#fff}
+:root[data-theme="y2k"][data-mode="dark"] .wm-img{filter:drop-shadow(0 0 1.5px rgba(255,255,255,.9))}
+:root[data-theme="y2k"][data-mode="dark"] .tabbar{box-shadow:4px 4px 0 #05070f;border-color:#3a4772}

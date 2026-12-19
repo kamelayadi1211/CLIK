@@ -329,7 +329,7 @@ async function boot() {
 async function enter(user, pre, fresh) {
   me = user;
   $('auth').hidden = true; app().hidden = false;
-  if (user.private === undefined) api('/api/me').then(d => { window.__admin = !!d.admin; Object.assign(me, { private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status }); setActBadge(d.activity || 0); }).catch(() => {});
+  if (user.private === undefined) api('/api/me').then(d => { window.__admin = !!d.admin; Object.assign(me, { hideSeen: d.hideSeen, private: d.private, email: d.email, pendingEmail: d.pendingEmail, status: d.status }); setActBadge(d.activity || 0); }).catch(() => {});
   refreshMeIcon();
   connect();
   api('/api/chat-prefs').then(d => { prefs.clear(); Object.entries(d.prefs).forEach(([k, v]) => prefs.set(Number(k), v)); renderList(); if (chatId) applyChatTheme(); }).catch(() => {});
@@ -434,6 +434,15 @@ function connect() {
       if (chatId === pid) renderThread(true);
     }
     for (const c of convos.values()) if (c.last?.id === id) { c.last = { ...c.last, deleted: 1, body: '' }; }
+    if (tab === 'messages') renderList();
+  });
+  socket.on('msg:edited', ({ id, body }) => {
+    for (const [pid, list] of threads) {
+      const m = list.find(x => x.id === id); if (!m) continue;
+      m.body = body; m.edited = 1;
+      if (convos.get(pid)?.last?.id === id) convos.get(pid).last = { ...convos.get(pid).last, body };
+      if (chatId === pid) renderThread(true);
+    }
     if (tab === 'messages') renderList();
   });
   socket.on('msg:react', ({ id, react }) => {
@@ -574,11 +583,17 @@ function renderPeer(user) {
   $('peer').replaceChildren(avatar(user, 40), h('div', {}, h('b', {}, user.name, vb(user), streakEl(user.id)), h('span', { class: 'mono', id: 'peer-status' })));
   renderPeerStatus();
 }
+function seenText(ts) {
+  const d = new Date(ts), t = fmtTime(ts), today = new Date().toDateString() === d.toDateString(), yest = new Date(Date.now() - 864e5).toDateString() === d.toDateString();
+  if (today) return EN ? 'last seen today at ' + t : 'vu aujourd’hui à ' + t;
+  if (yest) return EN ? 'last seen yesterday at ' + t : 'vu hier à ' + t;
+  return (EN ? 'last seen ' : 'vu le ') + d.toLocaleDateString(LOC, { day: 'numeric', month: 'short' });
+}
 function renderPeerStatus() {
   const s = $('peer-status'); if (!s) return;
   const user = convos.get(chatId)?.user; if (!user) return;
   const on = online.has(chatId);
-  s.textContent = on ? '● en ligne' : '@' + user.username;
+  s.textContent = on ? (EN ? '● online' : '● en ligne') : user.seen ? seenText(user.seen) : '@' + user.username;
   s.classList.toggle('live', on);
 }
 
@@ -616,6 +631,13 @@ function reactChips(m) {
 async function react(m, emoji) {
   selId = null;
   try { await api('/api/messages/react', { id: m.id, emoji }); } catch (ex) { toast(ex.message); }
+}
+function editMsg(m) {
+  const ta = h('textarea', { maxlength: 2000, rows: 4, style: 'width:100%' }); ta.value = m.body;
+  const save = async () => { const v = ta.value.trim(); if (!v || v === m.body) return closeModal(); try { await api('/api/messages/edit', { id: m.id, text: v }); closeModal(); } catch (ex) { toast(ex.message); } };
+  openModal(h('h3', { text: EN ? 'Edit message' : 'Modifier le message' }), ta,
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), h('button', { class: 'btn-small primary', text: EN ? 'Save' : 'Enregistrer', onclick: save })));
+  setTimeout(() => ta.focus(), 50);
 }
 async function unsend(m) {
   selId = null;
@@ -671,7 +693,7 @@ function rowNode(m, prev) {
     if (curAudio?.mid === m.id) { curAudio.ui = ui; setVoiceUI(curAudio); }
     bubble = h('div', { class: `bubble voice ${side}` }, h('div', { class: 'voice' }, btn, h('div', { class: 'vbars' }, bars), dur));
   } else {
-    bubble = h('div', { class: `bubble ${side}${m.pending ? ' pending' : ''}`, title: fmtTime(m.created), text: m.body });
+    bubble = h('div', { class: `bubble ${side}${m.pending ? ' pending' : ''}`, title: fmtTime(m.created) }, m.body, m.edited ? h('small', { class: 'edited', text: EN ? ' · edited' : ' · modifié' }) : null);
   }
   const q = m.deleted ? null : quoteNode(m, mine);
   const line = h('div', { class: 'mline' }, bubble);
@@ -685,6 +707,7 @@ function rowNode(m, prev) {
     let mineReact; try { mineReact = JSON.parse(m.react || '{}')[me.id]; } catch {}
     const tools = h('div', { class: 'tools' }, REACTIONS.map(e => h('button', { class: mineReact === e ? 'on' : '', 'aria-label': 'Réagir ' + e, onclick: () => react(m, e) }, e)));
     tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': 'Répondre', title: 'Répondre', onclick: () => { selId = null; renderThread(true); setReply(m); } }, ic('reply', 18)));
+    if (mine && m.kind === 'text') tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': EN ? 'Edit' : 'Modifier', title: EN ? 'Edit' : 'Modifier', onclick: () => { selId = null; renderThread(true); editMsg(m); } }, ic('edit', 18)));
     if (mine) tools.append(h('span', { class: 'sep' }), h('button', { class: 'del', 'aria-label': 'Supprimer pour tous', title: 'Supprimer pour tous', onclick: () => unsend(m) }, ic('trash', 18)));
     row.append(tools);
   }
@@ -1555,6 +1578,19 @@ function accentPicker() {
   } })));
   return box;
 }
+function applyMode() {
+  const m = store.get('clik-mode') || 'light';
+  const dark = m === 'dark' || (m === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.mode = dark ? 'dark' : 'light';
+  const tc = document.querySelector('meta[name=theme-color]'); if (tc) tc.content = dark ? '#0b1020' : '#d9e1ec';
+}
+function modeSeg() {
+  const cur = store.get('clik-mode') || 'light';
+  const seg = h('div', { class: 'seg' }, [['light', EN ? 'Light' : 'Clair'], ['dark', EN ? 'Dark' : 'Sombre'], ['auto', 'Auto']].map(([v, l]) =>
+    h('button', { 'aria-pressed': String(cur === v), text: l, onclick: e => { store.set('clik-mode', v); applyMode(); const me2 = e.currentTarget; seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === me2))); } })));
+  return seg;
+}
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyMode); } catch {}
 function renderSettings() {
   const pane = $('pane-settings');
   const theme = store.get('clik-theme') || 'y2k';
@@ -1591,8 +1627,10 @@ function renderSettings() {
     h('div', { class: 's-group' },
       sRow({ icon: 'bell', color: TILE.red, title: 'Notifications', sub: 'Messages, appels et activité, même quand Clik est fermé', right: notifBtn }),
       sRow({ icon: 'vol', color: TILE.pink, title: 'Son des messages', right: switchBtn(store.get('clik-sound') !== 'off', v => store.set('clik-sound', v ? 'on' : 'off'), 'Son des messages') }),
+      sRow({ icon: 'bell', color: TILE.orange, title: EN ? 'Vibration' : 'Vibration', sub: EN ? 'Taps, messages, likes, incoming calls' : 'Touches, messages, likes, appels entrants', right: switchBtn(store.get('clik-haptic') !== 'off', v => { store.set('clik-haptic', v ? 'on' : 'off'); if (v) buzz('like'); }, 'Vibration') }),
       sRow({ icon: 'shield', color: TILE.teal, title: 'Autorisations', sub: 'Micro, caméra, notifications', onclick: () => permissionsPage(false) })),
     h('div', { class: 's-group' },
+      sRow({ icon: 'eye', color: TILE.gray, title: EN ? 'Hide my last seen' : 'Masquer ma dernière connexion', sub: EN ? 'Nobody sees when you were last online — and you won’t see theirs' : 'Personne ne voit quand tu étais en ligne, et tu ne vois pas celle des autres', right: switchBtn(!!me.hideSeen, async v => { try { await api('/api/seen-privacy', { hide: v }); me.hideSeen = v; } catch (ex) { toast(ex.message); } }, 'Hide last seen') }),
       sRow({ icon: 'lock', color: TILE.blue, title: 'Compte privé', sub: 'Seuls tes abonnés acceptés voient tes publications',
         right: switchBtn(!!me.private, async v => { try { await api('/api/privacy', { private: v }); me.private = v; profCache.delete(me.username); toast(v ? 'Ton compte est privé' : 'Ton compte est public'); renderSettings(); } catch (ex) { toast(ex.message); } }, 'Compte privé') }),
       sRow({ icon: 'userplus', color: TILE.green, title: 'Demandes d’abonnement', right: reqCount, onclick: requestsModal }),
@@ -1602,6 +1640,7 @@ function renderSettings() {
       sRow({ icon: 'archive', color: TILE.purple, title: 'Archive des stories', sub: 'Retrouve toutes tes anciennes stories', onclick: openArchive }),
       sRow({ icon: 'photo', color: TILE.teal, title: 'Qualité des envois', sub: 'Maximale : aucune perte. Normale : plus léger.', right: qualitySeg() })),
     h('div', { class: 's-group' },
+      sRow({ icon: 'moon', color: TILE.purple, title: EN ? 'Appearance' : 'Apparence', right: modeSeg() }),
       sRow({ icon: 'palette', color: TILE.pink, title: 'Couleur', right: accentPicker() }),
       sRow({ icon: 'globe', color: TILE.blue, title: 'Langue', right: langSeg() })),
     h('div', { class: 's-group' },
@@ -2581,7 +2620,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-2';
+const VERSION = '2026.12.19-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

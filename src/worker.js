@@ -54,7 +54,7 @@ async function userFromRequest(env, req) {
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended, u.hide_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
   if (!r || r.suspended) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
     await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
@@ -418,7 +418,7 @@ async function api(req, env, url) {
     return json({ ok: true, email: row.email });
   }
 
-  if (path === '/api/me') return json({ admin: isAdmin(env, me), user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, status: statusOf(me), activity: (await db.prepare('SELECT COUNT(*) AS n FROM activity a WHERE a.user_id = ?1 AND a.created > (SELECT activity_seen FROM users WHERE id = ?1)').bind(me.id).first()).n });
+  if (path === '/api/me') return json({ admin: isAdmin(env, me), user: publicUser(me), bio: me.bio, email: me.email_ok ? me.email : null, pendingEmail: !me.email_ok && me.email ? me.email : null, private: !!me.private, hideSeen: !!me.hide_seen, status: statusOf(me), activity: (await db.prepare('SELECT COUNT(*) AS n FROM activity a WHERE a.user_id = ?1 AND a.created > (SELECT activity_seen FROM users WHERE id = ?1)').bind(me.id).first()).n });
 
   if (path === '/api/music') {
     const q = (url.searchParams.get('q') || '').trim().slice(0, 100);
@@ -1155,9 +1155,10 @@ async function api(req, env, url) {
   m = path.match(/^\/api\/messages\/(\d+)$/);
   if (m) {
     const other = Number(m[1]);
-    const user0 = await db.prepare('SELECT id, username, name, avatar, verified, vstyle FROM users WHERE id = ?').bind(other).first();
+    const user0 = await db.prepare('SELECT id, username, name, avatar, verified, vstyle, last_seen, hide_seen FROM users WHERE id = ?').bind(other).first();
     if (!user0) return err('Utilisateur introuvable.', 404);
     const user = publicUser(user0);
+    if (!user0.hide_seen && !me.hide_seen && user0.last_seen) user.seen = user0.last_seen;
     const before = Number(url.searchParams.get('before')) || Number.MAX_SAFE_INTEGER;
     const [{ results }, upd, bl] = await db.batch([
       db.prepare(`SELECT * FROM messages
@@ -1178,6 +1179,24 @@ async function api(req, env, url) {
     await hub(env).notify(msg.sender, 'msg:deleted', { id: msg.id });
     await hub(env).notify(msg.recipient, 'msg:deleted', { id: msg.id });
     return json({ ok: true });
+  }
+
+  if (path === '/api/messages/edit' && req.method === 'POST') {
+    const msg = await db.prepare("SELECT * FROM messages WHERE id = ? AND sender = ? AND kind = 'text' AND deleted = 0").bind(Number(body.id), me.id).first();
+    if (!msg) return err('Message introuvable.', 404);
+    if (now() - msg.created > 48 * 3600e3) return err('Tu ne peux plus modifier ce message (plus de 48 h).', 400);
+    const text = String(body.text || '').trim().slice(0, 2000);
+    if (!text) return err('Écris un message.', 400);
+    await db.prepare('UPDATE messages SET body = ?, edited = 1 WHERE id = ?').bind(text, msg.id).run();
+    const payload = { id: msg.id, body: text };
+    await hub(env).notify(msg.sender, 'msg:edited', payload);
+    await hub(env).notify(msg.recipient, 'msg:edited', payload);
+    return json({ ok: true });
+  }
+
+  if (path === '/api/seen-privacy' && req.method === 'POST') {
+    await db.prepare('UPDATE users SET hide_seen = ? WHERE id = ?').bind(body.hide ? 1 : 0, me.id).run();
+    return json({ hide: !!body.hide });
   }
 
   if (path === '/api/messages/react' && req.method === 'POST') {
@@ -1566,6 +1585,7 @@ export class Hub extends DurableObject {
     const still = this.ctx.getWebSockets('u:' + user.id).some(w => w !== ws);
     if (still) return;
     this.broadcast('presence', { id: user.id, online: false }, ws);
+    try { await this.env.DB.prepare('UPDATE users SET last_seen = ? WHERE id = ?').bind(Date.now(), user.id).run(); } catch {}
     for (const c of await this.calls()) if (c.from === user.id || c.to === user.id) await this.finishCall(c.id, c.from === user.id ? 'cancelled' : 'missed');
   }
 }
