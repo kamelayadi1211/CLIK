@@ -518,7 +518,7 @@ async function api(req, env, url) {
       db.prepare('SELECT pending AS x FROM follows WHERE follower = ? AND followee = ?').bind(me.id, p.id),
       db.prepare('SELECT 1 AS x FROM follows WHERE follower = ? AND followee = ? AND pending = 0').bind(p.id, me.id),
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, p.id),
-      db.prepare("SELECT id, media, caption, meta, created, pinned, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments, (SELECT COUNT(*) FROM post_likes WHERE post_id = posts.id) AS likes, EXISTS(SELECT 1 FROM post_likes WHERE post_id = posts.id AND user_id = ?2) AS liked, EXISTS(SELECT 1 FROM saves WHERE post_id = posts.id AND user_id = ?2) AS saved FROM posts WHERE user_id = ?1 ORDER BY pinned DESC, id DESC LIMIT 60").bind(p.id, me.id),
+      db.prepare("SELECT id, media, thumb, caption, meta, created, pinned, (SELECT COUNT(*) FROM comments WHERE kind = 'post' AND target = posts.id) AS comments, (SELECT COUNT(*) FROM post_likes WHERE post_id = posts.id) AS likes, EXISTS(SELECT 1 FROM post_likes WHERE post_id = posts.id AND user_id = ?2) AS liked, EXISTS(SELECT 1 FROM saves WHERE post_id = posts.id AND user_id = ?2) AS saved FROM posts WHERE user_id = ?1 ORDER BY pinned DESC, id DESC LIMIT 60").bind(p.id, me.id),
     ]);
     const rel = iFollow.results[0];
     const canSee = isMe || !p.private || (rel && !rel.x);
@@ -968,7 +968,9 @@ async function api(req, env, url) {
       const info = await hub(env).mediaInfo(media);
       if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Ajoute une photo.');
     } else if (cm.parsed.bg === undefined) return err('Ajoute une photo ou choisis un fond.');
-    const post = await db.prepare('INSERT INTO posts(user_id, media, caption, meta, created) VALUES (?,?,?,?,?) RETURNING id').bind(me.id, media, caption, cm.meta, now()).first();
+    let thumb = null;
+    if (media && typeof body.thumb === 'string' && body.thumb) { const ti = await hub(env).mediaInfo(body.thumb); if (ti && ti.owner === me.id && ti.mime.startsWith('image/')) thumb = body.thumb; }
+    const post = await db.prepare('INSERT INTO posts(user_id, media, caption, meta, created, thumb) VALUES (?,?,?,?,?,?) RETURNING id').bind(me.id, media, caption, cm.meta, now(), thumb).first();
     for (const uid of cm.mentions) if (uid !== me.id) await hub(env).notify(uid, 'mention', { from: publicUser(me), where: 'publication' });
     return json({ id: post.id });
   }
@@ -993,10 +995,11 @@ async function api(req, env, url) {
     return json({ pinned: pin });
   }
   if (path === '/api/posts/delete' && req.method === 'POST') {
-    const post = await db.prepare('SELECT id, media, meta FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+    const post = await db.prepare('SELECT id, media, meta, thumb FROM posts WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
     if (!post) return err('Publication introuvable.', 404);
     await db.batch([db.prepare('DELETE FROM posts WHERE id = ?').bind(post.id), db.prepare("DELETE FROM comments WHERE kind = 'post' AND target = ?").bind(post.id), db.prepare('DELETE FROM post_likes WHERE post_id = ?').bind(post.id)]);
     await dropMedia(env, post, me.id);
+    if (post.thumb) { try { await hub(env).deleteMedia(post.thumb, me.id); } catch {} }
     return json({ ok: true });
   }
 
@@ -1178,6 +1181,31 @@ async function api(req, env, url) {
     await db.prepare("UPDATE messages SET deleted = 1, body = '', react = NULL WHERE id = ?").bind(msg.id).run();
     await hub(env).notify(msg.sender, 'msg:deleted', { id: msg.id });
     await hub(env).notify(msg.recipient, 'msg:deleted', { id: msg.id });
+    return json({ ok: true });
+  }
+
+  if (path === '/api/tag' && req.method === 'GET') {
+    const t = String(url.searchParams.get('t') || '').toLowerCase().replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 40);
+    if (!t) return json({ posts: [], reels: [] });
+    const like = '%#' + t + '%';
+    const posts = (await db.prepare(`SELECT p.id, u.id AS uid, p.media, p.caption, p.meta, p.created, u.username, u.name, u.avatar, u.verified, u.vstyle FROM posts p JOIN users u ON u.id = p.user_id WHERE lower(p.caption) LIKE ?1 AND ${NOT_BLOCKED('p.user_id')} AND ${CAN_SEE('p.user_id')} ORDER BY p.id DESC LIMIT 60`).bind(like, me.id).all()).results;
+    const reels = (await db.prepare(`SELECT r.id, u.id AS uid, r.media, r.caption, r.created, u.username, u.name, u.avatar, u.verified, u.vstyle FROM reels r JOIN users u ON u.id = r.user_id WHERE lower(r.caption) LIKE ?1 AND ${NOT_BLOCKED('r.user_id')} AND ${CAN_SEE('r.user_id')} ORDER BY r.id DESC LIMIT 30`).bind(like, me.id).all()).results;
+    return json({ tag: t, posts: posts.map(x => ({ ...x, user: publicUser({ ...x, id: x.uid }) })), reels: reels.map(x => ({ ...x, user: publicUser({ ...x, id: x.uid }) })) });
+  }
+
+  if (path === '/api/poll/vote' && req.method === 'POST') {
+    const msg = await db.prepare("SELECT * FROM messages WHERE id = ?1 AND (sender = ?2 OR recipient = ?2) AND kind = 'poll' AND deleted = 0").bind(Number(body.id), me.id).first();
+    if (!msg) return err('Sondage introuvable.', 404);
+    let n = 0; try { n = JSON.parse(msg.body).o.length; } catch {}
+    const opt = Math.floor(Number(body.opt));
+    if (!(opt >= 0 && opt < n)) return err('Choix invalide.', 400);
+    let v = {}; try { v = JSON.parse(msg.votes || '{}'); } catch {}
+    if (v[me.id] === opt) delete v[me.id]; else v[me.id] = opt;
+    const votes = Object.keys(v).length ? JSON.stringify(v) : null;
+    await db.prepare('UPDATE messages SET votes = ? WHERE id = ?').bind(votes, msg.id).run();
+    const payload = { id: msg.id, votes };
+    await hub(env).notify(msg.sender, 'msg:poll', payload);
+    await hub(env).notify(msg.recipient, 'msg:poll', payload);
     return json({ ok: true });
   }
 
@@ -1500,10 +1528,15 @@ export class Hub extends DurableObject {
       case 'msg:send': {
         if (rate('ms:' + me.id, 40, 30000)) return ack({ error: 'Doucement ! Tu envoies trop vite.' });
         const to = Number(d.to);
-        const kind = ['image', 'voice'].includes(d.kind) ? d.kind : 'text';
+        const kind = ['image', 'voice', 'poll'].includes(d.kind) ? d.kind : 'text';
         if (to === me.id || !(await this.user(to))) return ack({ error: 'Message non envoyé.' });
         if (await this.blocked(me.id, to)) return ack({ error: 'Impossible d’envoyer ce message à cette personne.' });
-        let body = kind === 'text' ? String(d.body || '').trim().slice(0, 2000) : await this.cleanMedia(me, kind, d.body);
+        let body;
+        if (kind === 'poll') {
+          let pj; try { pj = JSON.parse(d.body); } catch {}
+          const q = String(pj?.q || '').trim().slice(0, 120), o = (Array.isArray(pj?.o) ? pj.o : []).map(x => String(x).trim().slice(0, 60)).filter(Boolean).slice(0, 4);
+          body = q && o.length >= 2 ? JSON.stringify({ q, o }) : '';
+        } else body = kind === 'text' ? String(d.body || '').trim().slice(0, 2000) : await this.cleanMedia(me, kind, d.body);
         if (!body) return ack({ error: 'Message non envoyé.' });
         let ref = null;
         if (d.ref && typeof d.ref === 'object') {
@@ -1517,7 +1550,7 @@ export class Hub extends DurableObject {
         }
         const msg = await this.saveMessage(me.id, to, kind, body, ref);
         ack({ ok: true, id: msg.id });
-        if (!(await this.env.DB.prepare('SELECT 1 FROM mutes WHERE user_id = ? AND peer_id = ?').bind(to, me.id).first())) await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : '🎤 Message vocal', tag: 'msg-' + me.id });
+        if (!(await this.env.DB.prepare('SELECT 1 FROM mutes WHERE user_id = ? AND peer_id = ?').bind(to, me.id).first())) await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : kind === 'poll' ? '📊 Sondage' : '🎤 Message vocal', tag: 'msg-' + me.id });
         return;
       }
       case 'vis': ws.serializeAttachment({ ...ws.deserializeAttachment(), vis: !!d.v }); return;

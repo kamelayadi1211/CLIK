@@ -473,12 +473,20 @@ function open({ kind, onDone }) {
     let doneJobs = 0;
     const setP = f => { bar.style.width = Math.round(((doneJobs + f) / Math.max(1, jobs)) * 100) + '%'; };
     try {
-      let media = '';
+      let media = '', thumb = '';
       if (st.file) {
         label.textContent = st.mediaKind === 'video' ? 'Préparation de la vidéo…' : 'Préparation de la photo…';
         const blob = st.mediaKind === 'video' ? await prepareVideo(st.file, 60, p => setP(p * .3)) : (await prepareImage(st.file)).blob;
         label.textContent = 'Envoi' + (C.quality() === 'max' ? ' en qualité maximale…' : '…');
         media = (await uploadMedia(blob, p => setP(.3 + p * .7))).id; doneJobs++;
+        if (kind !== 'story' && st.mediaKind !== 'video') {          // petite vignette (≈20 Ko) pour que les grilles s'affichent vite
+          try {
+            const bmp = await createImageBitmap(blob), k = Math.min(1, 360 / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+            cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k); cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+            const tb = await new Promise(r => cv.toBlob(r, 'image/jpeg', .72));
+            if (tb) thumb = (await uploadMedia(tb)).id;
+          } catch {}
+        }
       }
       const layers = [];
       for (const l of st.layers) {
@@ -502,7 +510,7 @@ function open({ kind, onDone }) {
       }
       label.textContent = 'Publication…'; bar.style.width = '100%';
       const meta = { ar: +st.ar.toFixed(4), fit: st.fit, filter: st.filter === 'none' ? undefined : st.filter, bg: st.file ? undefined : st.bg, layers, music };
-      await api(kind === 'story' ? '/api/stories' : '/api/posts', { media, caption: caption.value, meta, audience });
+      await api(kind === 'story' ? '/api/stories' : '/api/posts', { media, thumb, caption: caption.value, meta, audience });
       close(); onDone && onDone();
     } catch (ex) {
       ov.remove(); pubBtn.disabled = false;

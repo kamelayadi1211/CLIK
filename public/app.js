@@ -445,6 +445,9 @@ function connect() {
     }
     if (tab === 'messages') renderList();
   });
+  socket.on('msg:poll', ({ id, votes }) => {
+    for (const [pid, list] of threads) { const m = list.find(x => x.id === id); if (!m) continue; m.votes = votes; if (chatId === pid) renderThread(true); }
+  });
   socket.on('msg:react', ({ id, react }) => {
     for (const [pid, list] of threads) {
       const m = list.find(x => x.id === id); if (!m) continue;
@@ -496,6 +499,7 @@ function previewOf(c) {
   if (m.kind === 'call') return callText(m, mine).text;
   const pre = mine ? 'Toi : ' : '';
   if (m.kind === 'image') return pre + 'Photo';
+  if (m.kind === 'poll') return pre + '📊 ' + (parse(m).q || (EN ? 'Poll' : 'Sondage'));
   if (m.kind === 'voice') return pre + 'Message vocal · ' + fmtClock(parse(m).dur || 0);
   return pre + m.body;
 }
@@ -683,6 +687,13 @@ function rowNode(m, prev) {
     bubble = h('div', { class: `bubble image ${side}${m.pending ? ' pending-img' : ''}` },
       h('button', { 'aria-label': 'Agrandir la photo', onclick: () => openLightbox(src) },
         h('img', { src, alt: 'Photo', loading: 'lazy', width: b.w || null, height: b.h || null })));
+  } else if (m.kind === 'poll') {
+    const b = parse(m), v = (() => { try { return JSON.parse(m.votes || '{}'); } catch { return {}; } })(), total = Object.keys(v).length, mineV = v[me.id];
+    bubble = h('div', { class: `bubble poll ${side}` }, h('b', { class: 'poll-q', text: '📊 ' + (b.q || '') }),
+      ...(b.o || []).map((o, i) => { const n = Object.values(v).filter(x => x === i).length, pct = total ? Math.round(n / total * 100) : 0;
+        return h('button', { class: 'poll-opt' + (mineV === i ? ' on' : ''), onclick: async () => { try { await api('/api/poll/vote', { id: m.id, opt: i }); } catch (ex) { toast(ex.message); } } },
+          h('i', { style: `width:${pct}%` }), h('span', { text: o }), h('em', { text: total ? n + '' : '' })); }),
+      h('small', { class: 'poll-n', text: total ? total + (EN ? (total === 1 ? ' vote' : ' votes') : (total === 1 ? ' vote' : ' votes')) : (EN ? 'Tap to vote' : 'Touche pour voter') }));
   } else if (m.kind === 'voice') {
     const b = parse(m), bars = voiceBars(b.id || m.id).map(v => h('i', { style: `height:${v}px` }));
     const btn = h('button', { class: 'vplay', 'aria-label': 'Écouter' });
@@ -794,7 +805,7 @@ function onMessage(m) {
   const mine = m.sender === me.id;
   const pid = mine ? m.recipient : m.sender;
   const other = mine ? m.to : m.from;
-  const clean = { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, body: m.body, created: m.created, read: m.read, deleted: m.deleted || 0, react: m.react || null, ref: m.ref || null };
+  const clean = { id: m.id, sender: m.sender, recipient: m.recipient, kind: m.kind, body: m.body, created: m.created, read: m.read, deleted: m.deleted || 0, react: m.react || null, ref: m.ref || null, votes: m.votes || null, edited: m.edited || 0 };
   if (!convos.has(pid)) convos.set(pid, { user: other, last: null, unread: 0 });
   const c = convos.get(pid);
   c.last = clean; if (other) c.user = other;
@@ -919,6 +930,20 @@ async function uploadMedia(blob, onP) {
   return api('/api/media/finish', { id: st.id });
 }
 $('attach').onclick = () => $('photo-input').click();
+$('poll-btn').onclick = () => {
+  if (!chatId) return;
+  const q = h('input', { maxlength: 120, placeholder: EN ? 'Question' : 'Question' });
+  const opts = [0, 1, 2, 3].map(i => h('input', { maxlength: 60, placeholder: (EN ? 'Option ' : 'Choix ') + (i + 1) }));
+  const send = () => {
+    const o = opts.map(x => x.value.trim()).filter(Boolean);
+    if (!q.value.trim() || o.length < 2) return toast(EN ? 'Add a question and at least 2 options.' : 'Ajoute une question et au moins 2 choix.');
+    socket.emit('msg:send', { to: chatId, kind: 'poll', body: JSON.stringify({ q: q.value.trim(), o }) }, res => { if (res?.error) toast(res.error); });
+    closeModal();
+  };
+  openModal(h('h3', { text: EN ? 'New poll' : 'Nouveau sondage' }), h('div', { class: 'poll-form' }, q, ...opts),
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), h('button', { class: 'btn-small primary', text: EN ? 'Send' : 'Envoyer', onclick: send })));
+  setTimeout(() => q.focus(), 50);
+};
 $('photo-input').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (f && chatId) sendPhoto(f);
@@ -935,6 +960,31 @@ async function sendPhoto(file) {
 }
 
 /* visionneuse */
+/* #hashtags et @mentions cliquables */
+function rich(text) {
+  const out = []; let last = 0;
+  for (const m of String(text).matchAll(/(^|[^\w])([#@])([\p{L}\p{N}_]{2,30})/gu)) {
+    const at = m.index + m[1].length;
+    if (at > last) out.push(text.slice(last, at));
+    const tag = m[2] === '#', name = m[3];
+    out.push(h('button', { type: 'button', class: 'rich-link', text: m[2] + name, onclick: e => { e.stopPropagation(); tag ? openTag(name) : openProfile(name.toLowerCase(), 'search'); } }));
+    last = at + 1 + name.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+async function openTag(name) {
+  if (pv) closePost();
+  const pg = openPage('#' + name.toLowerCase());
+  pg.body.replaceChildren(h('p', { class: 'cm-empty', text: EN ? 'Loading…' : 'Chargement…' }));
+  try {
+    const d = await api('/api/tag?t=' + encodeURIComponent(name));
+    const rows = [...d.posts.map(x => ({ ...x, k: 'post' })), ...d.reels.map(x => ({ ...x, k: 'reel' }))].sort((a, b) => b.created - a.created);
+    pg.body.replaceChildren(...(rows.length ? rows.map(x => h('button', { class: 'tag-row', onclick: () => { pg.close(); openProfile(x.username, 'search', x.user); } },
+      h('div', { class: 'tag-thumb' }, x.media ? h('img', { src: mu(String(x.media).split(',')[0]), alt: '', loading: 'lazy', onerror: e => e.target.remove() }) : null, x.k === 'reel' ? h('span', { class: 'tag-k', text: '▶' }) : null),
+      h('div', { class: 'tag-main' }, h('b', { text: '@' + x.username }), h('span', { text: (x.caption || '').slice(0, 140) })))) : [h('p', { class: 'cm-empty', text: EN ? 'Nothing here yet.' : 'Rien ici pour le moment.' })]));
+  } catch (ex) { pg.body.replaceChildren(h('p', { class: 'cm-empty', text: ex.message })); }
+}
 function openLightbox(src, caption) {
   $('lb-img').src = src; $('lb-cap').replaceChildren(...(caption ? [caption] : []));
   $('lightbox').hidden = false;
@@ -1234,9 +1284,9 @@ function tabsWithSaved(grid, posts, p) {
 }
 function thumb(po) {
   const t = h('div', { class: 'thumb' });
-  if (!po.meta) t.append(h('img', { src: mu(po.media), alt: po.caption || 'Publication', loading: 'lazy', decoding: 'async', style: 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover' }));
+  if (!po.meta) t.append(h('img', { src: mu(po.thumb || po.media), alt: po.caption || 'Publication', loading: 'lazy', decoding: 'async', style: 'position:absolute;inset:0;width:100%;height:100%;object-fit:cover' }));
   else {
-    const f = renderFrame({ media: po.media, meta: po.meta });
+    const f = renderFrame({ media: po.thumb || po.media, meta: po.meta });
     const ar = num(po.meta.ar, .8); f.style.width = (ar > 1 ? ar * 100 : 100) + '%';
     t.append(f);
     if (po.meta.music) t.append(h('span', { class: 'note-badge' }, ic('mic', 11)));
@@ -2302,7 +2352,7 @@ function showPost() {
   const stage = $('pview-stage');
   stage.replaceChildren(meta ? renderFrame({ media: po.media, meta }) : h('img', { class: 'plain', src: mu(po.media), alt: po.caption || 'Publication' }));
   const foot = [];
-  if (po.caption) foot.push(h('div', { text: po.caption }));
+  if (po.caption) foot.push(h('div', {}, ...rich(po.caption)));
   const cb = h('button', { class: 'pv-cm' }); const paint = () => cb.replaceChildren(ic('comment', 20), h('span', { text: po.comments ? `${po.comments} commentaire${po.comments > 1 ? 's' : ''}` : 'Commenter' }));
   paint(); cb.onclick = () => openComments('post', po.id, n => { po.comments = n; paint(); });
   const lk = h('button', { class: 'pv-like' + (po.liked ? ' on' : ''), 'aria-label': 'J’aime' });
@@ -2377,7 +2427,7 @@ function openComments(kind, id, onCount) {
   const count = d => { n += d; title.textContent = n ? `${n} commentaire${n > 1 ? 's' : ''}` : 'Commentaires'; onCount && onCount(n); };
   const row = c => {
     const el = h('div', { class: 'cm-row' }, avatar(c.user, 34, false),
-      h('div', { class: 'cm-body' }, h('div', {}, h('b', { text: c.user.id === me.id ? 'Toi' : c.user.name }), h('small', { text: ' ' + ago(c.created) })), h('p', { text: c.body })),
+      h('div', { class: 'cm-body' }, h('div', {}, h('b', { text: c.user.id === me.id ? 'Toi' : c.user.name }), h('small', { text: ' ' + ago(c.created) })), h('p', {}, ...rich(c.body))),
       c.canDelete ? h('button', { class: 'icon-btn cm-del', 'aria-label': 'Supprimer', onclick: async () => {
         try { await api('/api/comments/delete', { id: c.id }); el.remove(); count(-1); if (!list.children.length) list.append(empty()); } catch (ex) { toast(ex.message); }
       } }, ic('trash', 16)) : null);
@@ -2493,7 +2543,7 @@ function reelNode(r) {
   el.append(mute,
     h('div', { class: 'rl-info' },
       h('div', { class: 'rl-user', role: 'button', tabindex: '0', onclick: () => openProfile(r.user.username, 'reels', r.user), onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } }, avatar(r.user, 36, false), h('span', { text: r.user.name })),
-      r.caption ? h('div', { class: 'rl-cap', text: r.caption }) : null),
+      r.caption ? h('div', { class: 'rl-cap' }, ...rich(r.caption)) : null),
     act);
   return el;
 }
@@ -2620,7 +2670,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-3';
+const VERSION = '2026.12.19-6';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
