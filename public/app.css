@@ -1567,3 +1567,20 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 .gmsgs .quote{font-size:12.5px;opacity:.75;padding:2px 10px;border-left:3px solid currentColor;margin:2px 4px;max-width:80%}
 .gmsgs .mrow .tools{position:static}
 .sched-list{margin-top:10px;max-height:160px;overflow:auto}
+
+/* V35 login : étoile qui tourne, fond uni, bouton animé */
+:root[data-theme="y2k"] #auth,#auth{background:var(--bg)}
+.wm-live{position:relative;width:min(260px,70vw);aspect-ratio:480/226;margin:6px auto 22px}
+.wm-live img{position:absolute;left:0;top:0;width:100%;height:auto;-webkit-user-drag:none;user-select:none}
+.wm-live img.wm-spin{left:83.54%;top:0;width:16.46%;transform-origin:50% 50%;animation:wm-turn 6s linear infinite,wm-glow 2.4s ease-in-out infinite alternate}
+@keyframes wm-turn{to{transform:rotate(360deg)}}
+@keyframes wm-glow{from{filter:drop-shadow(0 0 0 rgba(255,59,141,0))}to{filter:drop-shadow(0 0 8px rgba(255,59,141,.75))}}
+.auth-form #auth-submit{animation:btn-breathe 2.6s ease-in-out infinite;transition:transform .15s}
+.auth-form #auth-submit::after{content:"";position:absolute;top:0;bottom:0;width:40%;left:-60%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-18deg);animation:btn-shine 3.2s ease-in-out infinite;pointer-events:none}
+.auth-form #auth-submit:active{transform:scale(.96)}
+@keyframes btn-breathe{50%{transform:scale(1.03);box-shadow:0 8px 24px rgba(255,59,141,.45)}}
+@keyframes btn-shine{0%,55%{left:-60%}100%{left:130%}}
+@media (prefers-reduced-motion:reduce){.wm-spin,.auth-form #auth-submit,.auth-form #auth-submit::after{animation:none!important}}
+:root[data-theme="y2k"] body:has(#auth:not([hidden]))::before{display:none}
+#auth{background:radial-gradient(circle at 50% 18%,#fff,var(--bg) 70%)!important}
+:root[data-mode="dark"] #auth{background:var(--bg)!important}
