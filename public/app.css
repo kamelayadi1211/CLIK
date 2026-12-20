@@ -1560,3 +1560,10 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 .cth.bub{border-radius:50%}.cth.bub[data-c=""]{background:var(--surface)}
 .mrow.flash .bubble{outline:3px solid #ffd400;outline-offset:2px;transition:outline .3s}
 .star-x{color:#f2b600;font-size:22px;padding:6px}
+
+/* V34 lot 4 */
+.g-composer .recording{color:#ff3b3b;animation:k-pulse 1s infinite alternate}
+@keyframes k-pulse{to{opacity:.4}}
+.gmsgs .quote{font-size:12.5px;opacity:.75;padding:2px 10px;border-left:3px solid currentColor;margin:2px 4px;max-width:80%}
+.gmsgs .mrow .tools{position:static}
+.sched-list{margin-top:10px;max-height:160px;overflow:auto}

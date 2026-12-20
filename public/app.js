@@ -77,6 +77,7 @@ const ICONS = {
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chart: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
   eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
   flip: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/>',
@@ -456,6 +457,8 @@ function connect() {
     if (gOpen && gOpen.gid === group_id) { const m = gOpen.msgs.find(x => x.id === id); if (m) { m.deleted = 1; m.body = ''; paintGroup(false); } }
     const g = groups.get(group_id); if (g?.last?.id === id) { g.last.deleted = 1; g.last.body = ''; if (tab === 'messages') renderList(); }
   });
+  socket.on('gmsg:react', ({ id, group_id, react }) => { if (gOpen?.gid === group_id) { const m = gOpen.msgs.find(x => x.id === id); if (m) { m.react = react; paintGroup(false); } } });
+  socket.on('gmsg:poll', ({ id, group_id, votes }) => { if (gOpen?.gid === group_id) { const m = gOpen.msgs.find(x => x.id === id); if (m) { m.votes = votes; paintGroup(false); } } });
   socket.on('group:update', async ({ id, removed }) => {
     if (removed) { if (gOpen?.gid === id) { closeGroupPage(); toast(EN ? 'You’re no longer in this group.' : 'Tu n’es plus dans ce groupe.'); } groups.delete(id); if (tab === 'messages') renderList(); return; }
     await loadGroups();
@@ -1047,6 +1050,21 @@ $('photo-input').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (f && chatId) sendPhoto(f);
 };
+$('sched-btn').onclick = async () => {
+  if (!chatId) return; const to = chatId;
+  const text = $('text').value.trim();
+  const dt = h('input', { type: 'datetime-local', class: 'input', style: 'width:100%' });
+  const d0 = new Date(Date.now() + 3600e3); d0.setMinutes(d0.getMinutes() - d0.getTimezoneOffset()); dt.value = d0.toISOString().slice(0, 16);
+  const list = h('div', { class: 'sched-list' });
+  const paint = async () => { try { const { items } = await api('/api/scheduled'); list.replaceChildren(...items.map(x => h('div', { class: 's-row' }, h('div', { class: 'grow' }, h('b', { text: x.name }), h('div', { text: x.body.slice(0, 80) }), h('small', { class: 'muted', text: new Date(x.send_at).toLocaleString() })), h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: async () => { await api('/api/scheduled/cancel', { id: x.id }); paint(); } })))); } catch {} };
+  const msgInput = h('textarea', { class: 'input', rows: 3, maxlength: 2000, placeholder: EN ? 'Message to send later' : 'Message à envoyer plus tard', style: 'width:100%;margin-bottom:8px' }); msgInput.value = text;
+  openModal(h('h3', { text: EN ? 'Schedule a message' : 'Programmer un message' }), msgInput, dt, list,
+    h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Close' : 'Fermer', onclick: closeModal }),
+      h('button', { class: 'btn-small primary', text: EN ? 'Schedule' : 'Programmer', onclick: async () => {
+        const at = new Date(dt.value).getTime(); if (!msgInput.value.trim()) return toast(EN ? 'Write a message.' : 'Écris un message.');
+        try { await api('/api/scheduled', { to, body: msgInput.value, at }); $('text').value = ''; toast(EN ? 'Scheduled ✓' : 'Message programmé ✓'); closeModal(); } catch (ex) { toast(ex.message); } } })));
+  paint();
+};
 let onceNext = false;
 $('once-btn').onclick = () => { onceNext = !onceNext; $('once-btn').classList.toggle('on', onceNext); toast(onceNext ? (EN ? 'Next photo: view once' : 'Prochaine photo : vue unique') : (EN ? 'View-once off' : 'Vue unique désactivée')); };
 async function sendPhoto(file) {
@@ -1544,7 +1562,7 @@ function groupPreview(g) {
   if (m.deleted) return EN ? 'Message deleted' : 'Message supprimé';
   if (m.kind === 'sys') return m.body;
   const who = m.sender === me.id ? (EN ? 'You' : 'Toi') : (m.name || '').split(' ')[0];
-  return who + ' : ' + (m.kind === 'image' ? (EN ? 'Photo' : 'Photo') : m.kind === 'voice' ? (EN ? 'Voice message' : 'Message vocal') : m.body);
+  return who + ' : ' + (m.kind === 'poll' ? '📊' : m.kind === 'image' ? (EN ? 'Photo' : 'Photo') : m.kind === 'voice' ? (EN ? 'Voice message' : 'Message vocal') : m.body);
 }
 function groupAvatar(g, size = 46) {
   const el = h('div', { class: 'av gav', style: `--s:${size}px;background:${colorFor(g.name)}` }, ic('group', Math.round(size * .5)));
@@ -1585,14 +1603,40 @@ async function openGroup(gid) {
   pg.body.className = 'pg-body g-body';
   const list = h('div', { class: 'gmsgs' }), input = h('input', { class: 'g-input', placeholder: EN ? 'Message' : 'Message', maxlength: 2000, autocomplete: 'off' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
-  const send = () => { const v = input.value.trim(); if (!v) return; input.value = ''; socket.emit('gmsg:send', { gid, body: v }, r => { if (r?.error) toast(r.error); }); };
+  const rbar = h('div', { class: 'reply-bar', hidden: true });
+  const takeGRef = () => { const r = gOpen?.reply; gOpen.reply = null; rbar.hidden = true; rbar.replaceChildren(); return r ? { id: r.id } : null; };
+  const setGReply = m => { gOpen.reply = m; rbar.hidden = false; rbar.replaceChildren(h('div', { class: 'rb-text' }, h('b', { text: (EN ? 'Replying to ' : 'Réponse à ') + (m.sender === me.id ? (EN ? 'yourself' : 'toi') : (m.from?.name || '')) }), h('span', { text: m.kind === 'text' ? m.body.slice(0, 80) : m.kind === 'image' ? '📷 Photo' : m.kind === 'poll' ? '📊 Sondage' : '🎤 ' + (EN ? 'Voice message' : 'Message vocal') })), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Annuler', onclick: () => { gOpen.reply = null; rbar.hidden = true; rbar.replaceChildren(); } }, ic('close', 18))); input.focus(); };
+  const send = () => { const v = input.value.trim(); if (!v) return; input.value = ''; socket.emit('gmsg:send', { gid, body: v, ref: takeGRef() }, r => { if (r?.error) toast(r.error); }); };
+  let grec = null;
+  const mic = h('button', { class: 'icon-btn', 'aria-label': EN ? 'Voice message' : 'Message vocal', onclick: async () => {
+    if (grec) { const r = grec; grec = null; clearInterval(r.t); mic.classList.remove('recording'); mic.replaceChildren(ic('mic', 22)); r.mr.stop(); return; }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast(EN ? 'Voice not supported here.' : 'Ce navigateur ne gère pas les vocaux.');
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch { return toast(EN ? 'Allow the microphone.' : 'Autorise le micro pour envoyer un vocal.'); }
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'].find(t => MediaRecorder.isTypeSupported(t));
+    const mr = new MediaRecorder(stream, type ? { mimeType: type } : {}), chunks = [], start = Date.now();
+    mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+    mr.onstop = async () => {
+      stream.getTracks().forEach(t => t.stop());
+      const dur = Math.round((Date.now() - start) / 1000); if (dur < 1 || !chunks.length) return toast(EN ? 'Too short.' : 'Vocal trop court.');
+      try { const r = await uploadMedia(new Blob(chunks, { type: (mr.mimeType || 'audio/webm').split(';')[0] })); socket.emit('gmsg:send', { gid, kind: 'voice', body: JSON.stringify({ id: r.id, dur }), ref: takeGRef() }, x => { if (x?.error) toast(x.error); }); } catch (ex) { toast(ex.message); }
+    };
+    grec = { mr, t: setInterval(() => { const sec = (Date.now() - start) / 1000; mic.title = fmtClock(sec); if (sec >= 120) mic.click(); }, 500) };
+    mic.classList.add('recording'); mic.replaceChildren(ic('send', 22)); toast(EN ? 'Recording… tap again to send' : 'Enregistrement… retouche pour envoyer');
+    mr.start();
+  } }, ic('mic', 22));
+  const pollBtn = h('button', { class: 'icon-btn', 'aria-label': EN ? 'Poll' : 'Sondage', onclick: () => {
+    const q = h('input', { maxlength: 120, placeholder: 'Question' }), opts = [0, 1, 2, 3].map(i => h('input', { maxlength: 60, placeholder: (EN ? 'Option ' : 'Choix ') + (i + 1) }));
+    openModal(h('h3', { text: EN ? 'New poll' : 'Nouveau sondage' }), h('div', { class: 'poll-form' }, q, ...opts), h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), h('button', { class: 'btn-small primary', text: EN ? 'Send' : 'Envoyer', onclick: () => {
+      const o = opts.map(x => x.value.trim()).filter(Boolean); if (!q.value.trim() || o.length < 2) return toast(EN ? 'Add a question and at least 2 options.' : 'Ajoute une question et au moins 2 choix.');
+      socket.emit('gmsg:send', { gid, kind: 'poll', body: JSON.stringify({ q: q.value.trim(), o }) }, r => { if (r?.error) toast(r.error); }); closeModal(); } })));
+  } }, ic('chart', 22));
   input.onkeydown = e => { if (e.key === 'Enter') send(); };
   file.onchange = async () => {
     const f = file.files[0]; file.value = ''; if (!f) return;
-    try { toast(EN ? 'Sending photo…' : 'Envoi de la photo…'); const p = await prepareImage(f); const r = await uploadMedia(p.blob); socket.emit('gmsg:send', { gid, kind: 'image', body: JSON.stringify({ id: r.id, w: p.w, h: p.h }) }, x => { if (x?.error) toast(x.error); }); } catch (ex) { toast(ex.message || 'Erreur'); }
+    try { toast(EN ? 'Sending photo…' : 'Envoi de la photo…'); const p = await prepareImage(f); const r = await uploadMedia(p.blob); socket.emit('gmsg:send', { gid, kind: 'image', body: JSON.stringify({ id: r.id, w: p.w, h: p.h }), ref: takeGRef() }, x => { if (x?.error) toast(x.error); }); } catch (ex) { toast(ex.message || 'Erreur'); }
   };
-  pg.body.replaceChildren(list, h('div', { class: 'g-composer' }, h('button', { class: 'icon-btn', 'aria-label': 'Photo', onclick: () => file.click() }, ic('photo', 22)), input, h('button', { class: 'icon-btn g-send', 'aria-label': EN ? 'Send' : 'Envoyer', onclick: send }, ic('send', 20)), file));
-  gOpen = { gid, list, page: pg, group: null, members: [], msgs: [] };
+  pg.body.replaceChildren(list, rbar, h('div', { class: 'g-composer' }, h('button', { class: 'icon-btn', 'aria-label': 'Photo', onclick: () => file.click() }, ic('photo', 22)), pollBtn, input, mic, h('button', { class: 'icon-btn g-send', 'aria-label': EN ? 'Send' : 'Envoyer', onclick: send }, ic('send', 20)), file));
+  gOpen = { gid, list, page: pg, group: null, members: [], msgs: [], reply: null, setReply: setGReply, sel: null };
   try {
     const d = await api('/api/groups/' + gid);
     gOpen.group = d.group; gOpen.members = d.members; gOpen.msgs = d.messages; gOpen.more = d.more;
@@ -1611,15 +1655,37 @@ function gBubble(m, prev) {
   let bubble;
   if (m.deleted) bubble = h('div', { class: `bubble deleted ${side}`, text: EN ? 'Message deleted' : 'Message supprimé' });
   else if (m.kind === 'image') { const b = parse(m); bubble = h('div', { class: `bubble image ${side}` }, h('button', { 'aria-label': 'Photo', onclick: () => openLightbox(mu(b.id)) }, h('img', { src: mu(b.id), alt: 'Photo', loading: 'lazy', width: b.w || null, height: b.h || null }))); }
+  else if (m.kind === 'voice') {
+    const b = parse(m), bars = voiceBars(b.id || m.id).map(v => h('i', { style: `height:${v}px` }));
+    const btn = h('button', { class: 'vplay', 'aria-label': 'Écouter' }), dur = h('span', { class: 'vdur', text: fmtClock(b.dur || 0) });
+    const ui = { btn, bars, dur, total: b.dur || 0 }; btn.append(ic('play', 15)); btn.onclick = e => { e.stopPropagation(); playVoice({ ...m, id: 'g' + m.id }, ui); };
+    if (curAudio?.mid === 'g' + m.id) { curAudio.ui = ui; setVoiceUI(curAudio); }
+    bubble = h('div', { class: `bubble voice ${side}` }, h('div', { class: 'voice' }, btn, h('div', { class: 'vbars' }, bars), dur));
+  } else if (m.kind === 'poll') {
+    const b = parse(m), v = (() => { try { return JSON.parse(m.votes || '{}'); } catch { return {}; } })(), total = Object.keys(v).length, mineV = v[me.id];
+    bubble = h('div', { class: `bubble poll ${side}` }, h('b', { class: 'poll-q', text: '📊 ' + (b.q || '') }),
+      ...(b.o || []).map((o, i) => { const n = Object.values(v).filter(x => x === i).length, pct = total ? Math.round(n / total * 100) : 0;
+        return h('button', { class: 'poll-opt' + (mineV === i ? ' on' : ''), onclick: async e => { e.stopPropagation(); try { await api('/api/groups/poll', { id: m.id, opt: i }); } catch (ex) { toast(ex.message); } } }, h('i', { style: `width:${pct}%` }), h('span', { text: o }), h('em', { text: total ? n + '' : '' })); }),
+      h('small', { class: 'poll-n', text: total ? total + ((EN ? ' vote' : ' vote') + (total === 1 ? '' : 's')) : (EN ? 'Tap to vote' : 'Touche pour voter') }));
+  }
   else bubble = h('div', { class: `bubble ${side}`, title: fmtTime(m.created) }, ...rich(m.body));
-  const row = h('div', { class: `mrow ${side}`, 'data-id': m.id });
+  const row = h('div', { class: `mrow ${side}${gOpen?.sel === m.id ? ' sel' : ''}`, 'data-id': m.id });
   if (showName && m.from) row.append(h('div', { class: 'g-who' }, m.from.name, vb(m.from)));
   const line = h('div', { class: 'mline' }, bubble);
   if (!m.deleted && (mine || ['owner', 'admin'].includes(gOpen?.group?.role))) {
     row.oncontextmenu = e => { e.preventDefault(); gDelete(m); };
     line.append(h('button', { class: 'more', 'aria-label': EN ? 'Delete' : 'Supprimer', onclick: e => { e.stopPropagation(); gDelete(m); } }, ic('trash', 15)));
   }
+  if (!m.deleted) {
+    let rf = null; try { rf = m.ref ? JSON.parse(m.ref) : null; } catch {}
+    if (rf) row.insertBefore(h('div', { class: `quote ${side}` }, h('b', { text: (rf.from === me.id ? (EN ? 'You' : 'Toi') : rf.name || '') + ' ' }), h('span', { text: rf.text })), row.querySelector('.g-who')?.nextSibling || null);
+    line.onclick = () => { gOpen.sel = gOpen.sel === m.id ? null : m.id; paintGroup(false); };
+  }
   row.append(line);
+  if (!m.deleted && gOpen?.sel === m.id) row.append(h('div', { class: 'tools' }, REACTIONS.map(e => h('button', { onclick: async () => { gOpen.sel = null; try { await api('/api/groups/react', { id: m.id, emoji: e }); } catch (ex) { toast(ex.message); } } }, e)),
+    h('span', { class: 'sep' }), h('button', { 'aria-label': EN ? 'Reply' : 'Répondre', onclick: () => { gOpen.sel = null; paintGroup(false); gOpen.setReply(m); } }, ic('reply', 18))));
+  if (!m.deleted) { let r = {}; try { r = JSON.parse(m.react || '{}'); } catch {} const cnt = {}; Object.values(r).forEach(e => { cnt[e] = (cnt[e] || 0) + 1; });
+    if (Object.keys(cnt).length) row.append(h('div', { class: 'reacts' }, Object.entries(cnt).map(([e, n]) => h('button', { class: 'chip', onclick: async () => { try { await api('/api/groups/react', { id: m.id, emoji: e }); } catch {} } }, n > 1 ? `${e} ${n}` : e)))); }
   nodes.push(row); return nodes;
 }
 async function gDelete(m) {
@@ -2947,7 +3013,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.20-1';
+const VERSION = '2026.12.20-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
