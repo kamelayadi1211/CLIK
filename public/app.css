@@ -236,9 +236,7 @@ svg{display:block}
   .back{display:grid}
   .bubble{max-width:80%}
 }
-@media (prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
-}
+
 
 /* =================================================================
    V2 — barre du bas, profils, réglages, photos et vocaux
@@ -527,7 +525,7 @@ button,.row,.prow,.st{transition:transform .12s var(--ease),background .15s,colo
 .pane:not([hidden]){animation:pane-in .28s var(--ease)}
 @keyframes pane-in{from{opacity:0;transform:translateY(8px)}}
 .modal:not([hidden]) .modal-card{animation:rise .3s var(--ease)}
-@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
 
 /* squelette de chargement */
 .sk{background:linear-gradient(100deg,var(--hover) 30%,var(--line) 50%,var(--hover) 70%);background-size:300% 100%;animation:shimmer 1.2s linear infinite;border-radius:10px;color:transparent!important}
@@ -1165,7 +1163,7 @@ html.kb .modal .modal-card{max-height:100%;overflow:auto;border-radius:22px!impo
 }
 .pg.out{transform:translateX(100%);opacity:.6;transition:transform .26s cubic-bezier(.4,0,1,1),opacity .26s}
 .studio{animation:studio-in .28s cubic-bezier(.2,.8,.2,1)}
-@media (prefers-reduced-motion:reduce){.app .main,.app .side,.studio,.pg{animation:none!important}}
+
 .beta-tag{display:inline-block;margin-left:8px;padding:3px 9px;border-radius:99px;font:700 11px/1 var(--f-body);letter-spacing:.12em;color:#fff;background:#3a49e0;vertical-align:middle}
 
 /* ===== V19 : éditeur de story sur téléphone ===== */
@@ -1215,7 +1213,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=file]):not([type=color]):
 /* vitesse : le navigateur saute ce qui est hors écran */
 .row,.msg-item,.post-card{content-visibility:auto;contain-intrinsic-size:auto 72px}
 .bubble{contain:layout paint}
-@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
 .pf-tabs.two{display:flex;justify-content:center;gap:0}
 .pf-tabs.two button{flex:1;height:46px;display:grid;place-items:center;color:var(--muted);border-bottom:2px solid transparent}
 .pf-tabs.two button.on{color:var(--ink);border-bottom-color:var(--ink)}
@@ -1287,7 +1285,7 @@ button:active,[role=button]:active,.row:active,.st:active{transform:scale(.955);
 
 /* bouton principal : léger éclat au toucher */
 .btn-primary:active,.btn-small.primary:active{filter:brightness(1.12)}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0s!important;transition-duration:.01ms!important}}
+
 
 /* ===== V22 : glisser entre les pages = on voit la page voisine ===== */
 .peek-app{position:fixed!important;inset:0;z-index:1;height:auto!important;background:var(--bg);pointer-events:none;will-change:transform;overflow:hidden;box-shadow:calc(var(--sh,0) * 40px) 0 60px rgba(0,0,0,.35)}
@@ -1586,8 +1584,4 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 :root[data-mode="dark"] #auth{background:var(--bg)!important}
 
 /* la petite étoile et le bouton restent animés même si Windows/iOS réduit les animations (demandé) */
-@media (prefers-reduced-motion:reduce){
-  .wm-live img.wm-spin{animation-name:wm-turn,wm-glow!important;animation-duration:6s,2.4s!important;animation-iteration-count:infinite!important;animation-timing-function:linear,ease-in-out!important;animation-direction:normal,alternate!important}
-  .auth-form #auth-submit{animation-name:btn-breathe!important;animation-duration:2.6s!important;animation-iteration-count:infinite!important}
-  .auth-form #auth-submit::after{animation-name:btn-shine!important;animation-duration:3.2s!important;animation-iteration-count:infinite!important}
-}
+
