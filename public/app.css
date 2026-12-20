@@ -1585,3 +1585,8 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 
 /* la petite étoile et le bouton restent animés même si Windows/iOS réduit les animations (demandé) */
 
+
+/* exception demandée : l'étoile du logo et le bouton de connexion restent animés (le reste de l'app reste sans animation) */
+.wm-live img.wm-spin{animation-name:wm-turn,wm-glow!important;animation-duration:6s,2.4s!important;animation-iteration-count:infinite!important;animation-timing-function:linear,ease-in-out!important;animation-direction:normal,alternate!important;animation-delay:0s!important}
+.auth-form #auth-submit{animation-name:btn-breathe!important;animation-duration:2.6s!important;animation-iteration-count:infinite!important;animation-delay:0s!important}
+.auth-form #auth-submit::after{animation-name:btn-shine!important;animation-duration:3.2s!important;animation-iteration-count:infinite!important;animation-delay:0s!important}
