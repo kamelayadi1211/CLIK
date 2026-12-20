@@ -72,6 +72,10 @@ textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(
     <div class="items" id="items" style="margin-top:10px"></div>
   </section>
   <section class="sec" data-s="ann" hidden>
+    <div class="card" style="margin-bottom:12px"><b>Publier en tant que…</b><p style="color:var(--muted);margin:4px 0 8px">Vidéo = reel, image = publication, au nom du compte choisi.</p>
+      <div class="row"><input id="pas" value="clik" placeholder="pseudo" style="width:120px"><input id="paf" type="file" accept="video/*,image/*"></div>
+      <textarea id="pac" rows="2" maxlength="300" placeholder="Légende" style="width:100%;margin-top:8px"></textarea>
+      <div class="row" style="margin-top:8px"><button id="pab">Publier</button><span id="pam" style="color:var(--muted)"></span></div></div>
     <div class="card"><b>Message à tous les utilisateurs</b><p style="color:var(--muted);margin:4px 0 8px">Chaque personne le voit une fois, à l’ouverture de l’app (valable 14 jours).</p>
       <textarea id="annt" maxlength="300" placeholder="Ex. Nouveauté : les streaks 🔥 sont arrivés !"></textarea>
       <div class="row" style="margin-top:8px"><button id="anns">Envoyer à tout le monde</button><span id="annm" style="color:var(--muted)"></span></div></div>
@@ -169,6 +173,16 @@ function show(t) {
   $('go').onclick = users; $('q').onkeydown = e => { if (e.key === 'Enter') users(); }; $('kind').onchange = content; $('rstatus').onchange = reports;
   $('anns').onclick = async () => { const t = $('annt').value.trim(); if (!t) return; if (!confirm('Envoyer ce message à tous les utilisateurs ?')) return;
     try { await api('/api/admin/announce', { text: t }); $('annt').value = ''; $('annm').textContent = 'Envoyé ✓'; } catch (e) { $('annm').textContent = e.message; } };
+  $('pab').onclick = async () => {
+    const f = $('paf').files[0]; if (!f) { $('pam').textContent = 'Choisis un fichier.'; return; }
+    $('pam').textContent = 'Envoi…'; $('pab').disabled = true;
+    try {
+      const up = await fetch('/api/media', { method: 'POST', headers: { 'content-type': f.type }, body: f }).then(async r => { const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error(d.error || 'Envoi impossible'); return d; });
+      const r = await api('/api/admin/post-as', { as: $('pas').value, media: up.id, caption: $('pac').value });
+      $('pam').textContent = 'Publié ✓ (' + r.kind + ')'; $('paf').value = ''; $('pac').value = '';
+    } catch (e) { $('pam').textContent = e.message; }
+    $('pab').disabled = false;
+  };
   show(location.hash.slice(1) in tabs ? location.hash.slice(1) : 'stats');
 })();
 </script>

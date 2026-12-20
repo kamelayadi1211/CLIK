@@ -827,6 +827,23 @@ async function api(req, env, url) {
       return json({ kind, items: await q(`SELECT c.id, c.media, c.caption, c.created, u.username FROM ${kind} c JOIN users u ON u.id = c.user_id ORDER BY c.id DESC LIMIT 60`) });
     }
     if (req.method === 'POST') {
+      if (path === '/api/admin/post-as') {
+        const t = await db.prepare('SELECT id, username FROM users WHERE username = ? AND suspended = 0').bind(String(body.as || '').trim().replace(/^@/, '').toLowerCase()).first();
+        if (!t) return err('Compte introuvable.', 404);
+        const caption = String(body.caption || '').trim().slice(0, 300);
+        const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
+        if (!info || info.owner !== me.id) return err('Ajoute d’abord un fichier.');
+        let id, kind;
+        if (info.mime.startsWith('video/')) {
+          kind = 'reel'; await hub(env).setMediaOwner(body.media, t.id);
+          id = (await db.prepare('INSERT INTO reels(user_id, media, caption, created) VALUES (?,?,?,?) RETURNING id').bind(t.id, body.media, caption.slice(0, 200), now()).first()).id;
+        } else if (info.mime.startsWith('image/')) {
+          kind = 'post'; const cm = await cleanMeta(env, t, null); await hub(env).setMediaOwner(body.media, t.id);
+          id = (await db.prepare('INSERT INTO posts(user_id, media, caption, meta, created) VALUES (?,?,?,?,?) RETURNING id').bind(t.id, body.media, caption, cm.meta, now()).first()).id;
+        } else return err('Format non pris en charge.');
+        await logAdmin(env, me, 'post-as', '@' + t.username, kind + ' #' + id);
+        return json({ ok: true, kind, id });
+      }
       if (path === '/api/admin/verify') {
         const id = Number(body.id), st = VSTYLES.includes(body.style) ? body.style : null;
         const t = await db.prepare('SELECT username FROM users WHERE id = ?').bind(id).first(); if (!t) return err('Introuvable.', 404);
@@ -1650,6 +1667,7 @@ export class Hub extends DurableObject {
     const r = [...this.sql.exec('SELECT owner, mime FROM media WHERE id = ?', id)][0];
     return r ? { owner: r.owner, mime: r.mime } : null;
   }
+  async setMediaOwner(id, owner) { this.sql.exec('UPDATE media SET owner = ? WHERE id = ?', owner, id); }
   async deleteMedia(id, owner) {
     const r = [...this.sql.exec('SELECT 1 FROM media WHERE id = ? AND owner = ?', id, owner)][0];
     if (!r) return;
