@@ -76,6 +76,7 @@ const ICONS = {
   mail: '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>',
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
   flip: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8M21 3v5h-5M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16M8 16H3v5"/>',
@@ -438,6 +439,9 @@ function connect() {
     for (const c of convos.values()) if (c.last?.id === id) { c.last = { ...c.last, deleted: 1, body: '' }; }
     if (tab === 'messages') renderList();
   });
+  socket.on('msg:opened', ({ id }) => {
+    for (const [pid, list] of threads) { const m = list.find(x => x.id === id); if (!m) continue; m.body = JSON.stringify({ once: 2 }); if (chatId === pid) renderThread(true); }
+  });
   socket.on('msg:edited', ({ id, body }) => {
     for (const [pid, list] of threads) {
       const m = list.find(x => x.id === id); if (!m) continue;
@@ -696,7 +700,11 @@ function rowNode(m, prev) {
   let bubble;
   const side = mine ? 'me' : 'them';
   if (m.deleted) bubble = h('div', { class: `bubble deleted ${side}`, text: 'Message supprimé' });
-  else if (m.kind === 'image') {
+  else if (m.kind === 'image' && parse(m).once) {
+    const b = parse(m), done = b.once === 2;
+    bubble = h('button', { class: `bubble once ${side}${done ? ' done' : ''}`, disabled: done || mine, onclick: () => openOnce(m) },
+      ic('eye', 18), h('span', { text: done ? (mine ? (EN ? 'Opened' : 'Ouverte') : (EN ? 'Opened' : 'Ouverte')) : mine ? (EN ? 'View-once photo' : 'Photo à vue unique') : (EN ? 'Tap to view once' : 'Touche pour voir (1 fois)') }));
+  } else if (m.kind === 'image') {
     const b = parse(m), src = m.local || mu(b.id);
     bubble = h('div', { class: `bubble image ${side}${m.pending ? ' pending-img' : ''}` },
       h('button', { 'aria-label': 'Agrandir la photo', onclick: () => openLightbox(src) },
@@ -728,10 +736,13 @@ function rowNode(m, prev) {
   }
   if (q) row.append(q);
   row.append(line);
+  if (m.tr) row.append(h('div', { class: 'tr-note', text: '🌐 ' + m.tr }));
   if (selId === m.id && !m.deleted) {
     let mineReact; try { mineReact = JSON.parse(m.react || '{}')[me.id]; } catch {}
     const tools = h('div', { class: 'tools' }, REACTIONS.map(e => h('button', { class: mineReact === e ? 'on' : '', 'aria-label': 'Réagir ' + e, onclick: () => react(m, e) }, e)));
     tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': 'Répondre', title: 'Répondre', onclick: () => { selId = null; renderThread(true); setReply(m); } }, ic('reply', 18)));
+    if (m.kind !== 'poll' && !(m.kind === 'image' && parse(m).once)) tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': EN ? 'Star' : 'Favori', title: EN ? 'Star' : 'Favori', onclick: () => { selId = null; renderThread(true); toggleStar(m); } }, ic('star', 18)));
+    if (m.kind === 'text') tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': EN ? 'Translate' : 'Traduire', title: EN ? 'Translate' : 'Traduire', onclick: () => { selId = null; renderThread(true); translateMsg(m); } }, ic('globe', 18)));
     if (mine && m.kind === 'text') tools.append(h('span', { class: 'sep' }), h('button', { 'aria-label': EN ? 'Edit' : 'Modifier', title: EN ? 'Edit' : 'Modifier', onclick: () => { selId = null; renderThread(true); editMsg(m); } }, ic('edit', 18)));
     if (mine) tools.append(h('span', { class: 'sep' }), h('button', { class: 'del', 'aria-label': 'Supprimer pour tous', title: 'Supprimer pour tous', onclick: () => unsend(m) }, ic('trash', 18)));
     row.append(tools);
@@ -751,7 +762,73 @@ function messageNodes(m, prev) {
   nodes.push(rowNode(m, prev));
   return nodes;
 }
-function applyChatTheme() { $('msgs').dataset.theme = prefs.get(chatId)?.theme || ''; }
+const splitTheme = t => { const [n, c] = String(t || '').split('~'); return { name: n || '', bub: c || '' }; };
+async function openOnce(m) {
+  try {
+    const r = await api('/api/messages/open', { id: m.id }); const b = JSON.parse(r.body);
+    m.body = JSON.stringify({ once: 2 }); renderThread(true);
+    openLightbox(mu(b.id));
+    const done = () => { $('lb-close').removeEventListener('click', done); $('lightbox').removeEventListener('click', done); api('/api/messages/open-done', { id: m.id }).catch(() => {}); };
+    $('lb-close').addEventListener('click', done); $('lightbox').addEventListener('click', done);
+  } catch (ex) { toast(ex.message); if (/déjà/.test(ex.message)) { m.body = JSON.stringify({ once: 2 }); renderThread(true); } }
+}
+function applyChatTheme() {
+  const { name, bub } = splitTheme(prefs.get(chatId)?.theme), box = $('msgs');
+  box.dataset.theme = name;
+  if (bub) { box.dataset.bub = '1'; box.style.setProperty('--bub', '#' + bub); } else { delete box.dataset.bub; box.style.removeProperty('--bub'); }
+}
+const BUBBLES = ['', 'ff3b8d', 'ff7a29', 'f2b600', '1fbf75', '16b5c7', '3a5bff', '8a4dff', '222222'];
+let starred = new Set(), starsLoaded = false;
+const loadStars = () => api('/api/stars').then(d => { starred = new Set(d.ids); starsLoaded = true; }).catch(() => {});
+async function toggleStar(m) {
+  const on = !starred.has(m.id);
+  try { await api('/api/stars', { id: m.id, on }); on ? starred.add(m.id) : starred.delete(m.id); toast(on ? (EN ? 'Starred' : 'Ajouté aux favoris') : (EN ? 'Removed from starred' : 'Retiré des favoris')); }
+  catch (ex) { toast(ex.message); }
+}
+async function translateMsg(m) {
+  if (m.tr) { m.tr = null; return renderThread(true); }
+  if (!store.get('clik-tr-ok') && !await confirmModal(EN ? 'Translate this message?' : 'Traduire ce message ?', EN ? 'The text of this message will be sent to a free translation service (MyMemory).' : 'Le texte de ce message sera envoyé à un service de traduction gratuit (MyMemory).', EN ? 'Translate' : 'Traduire')) return;
+  store.set('clik-tr-ok', '1');
+  try {
+    const target = EN ? 'en' : 'fr';
+    const r = await fetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(m.body.slice(0, 450)) + '&langpair=Autodetect|' + target);
+    const d = await r.json(); const t = d?.responseData?.translatedText;
+    if (!t) throw 0;
+    m.tr = t; renderThread(true);
+  } catch { toast(EN ? 'Translation unavailable right now.' : 'Traduction indisponible pour le moment.'); }
+}
+function searchChat() {
+  const id = chatId; if (!id) return;
+  const input = h('input', { class: 'input', type: 'search', placeholder: EN ? 'Search in this chat…' : 'Chercher dans cette discussion…', style: 'width:100%' });
+  const out = h('div', { class: 'sr-list' });
+  const pg = openPage(EN ? 'Search' : 'Recherche', {});
+  pg.body.append(input, out);
+  let t;
+  input.oninput = () => { clearTimeout(t); t = setTimeout(async () => {
+    const q = input.value.trim(); out.replaceChildren(); if (q.length < 2) return;
+    try {
+      const { results } = await api('/api/search/messages?peer=' + id + '&q=' + encodeURIComponent(q));
+      if (!results.length) return out.append(h('p', { class: 'muted', style: 'padding:16px', text: EN ? 'No results.' : 'Aucun résultat.' }));
+      results.forEach(r => out.append(h('button', { class: 's-row link', onclick: async () => {
+        pg.close();
+        for (let i = 0; i < 12 && !document.querySelector(`#msgs [data-id="${r.id}"]`) && hasMore.get(id); i++) await loadOlder();
+        const el = document.querySelector(`#msgs [data-id="${r.id}"]`);
+        if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); }
+      } }, h('div', { class: 'grow' }, h('div', { text: r.body.slice(0, 120) }), h('small', { class: 'muted', text: (r.sender === me.id ? (EN ? 'You' : 'Toi') : (convos.get(id)?.user.name || '')) + ' · ' + fmtShort(r.created) })))));
+    } catch (ex) { toast(ex.message); }
+  }, 250); };
+  setTimeout(() => input.focus(), 350);
+}
+async function starredPage() {
+  const pg = openPage(EN ? 'Starred messages' : 'Messages favoris', {});
+  try {
+    const { stars } = await api('/api/stars');
+    if (!stars.length) return pg.body.append(h('p', { class: 'muted', style: 'padding:24px;text-align:center', text: EN ? 'Tap a message, then the star, to keep it here.' : 'Touche un message puis l’étoile pour le garder ici.' }));
+    stars.forEach(r => pg.body.append(h('button', { class: 's-row link', onclick: () => { pg.close(); setTimeout(() => openChat(r.user.id), 320); } },
+      avatar(r.user, 40), h('div', { class: 'grow' }, h('b', { text: r.user.name }), h('div', { text: r.kind === 'text' ? r.body : r.kind === 'image' ? '📷 Photo' : '🎤 ' + (EN ? 'Voice message' : 'Message vocal') }), h('small', { class: 'muted', text: fmtShort(r.created) })),
+      h('span', { class: 'star-x', 'aria-label': 'Retirer', onclick: async e => { e.stopPropagation(); try { await api('/api/stars', { id: r.id, on: false }); starred.delete(r.id); e.target.closest('.s-row').remove(); } catch (ex) { toast(ex.message); } } }, '★'))));
+  } catch (ex) { toast(ex.message); }
+}
 $('chat-more').append(ic('dots', 20));
 $('chat-more').onclick = () => {
   const id = chatId; if (!id) return;
@@ -759,15 +836,23 @@ $('chat-more').onclick = () => {
     try { const r = await api('/api/chat-prefs', { peer: id, ...patch }); prefs.set(id, { theme: r.theme, pinned: r.pinned }); applyChatTheme(); renderList(); return true; }
     catch (ex) { toast(ex.message); return false; }
   };
-  const cur = prefs.get(id) || { theme: '', pinned: false };
-  const sw = CHAT_THEMES.map(([v, l]) => h('button', { class: 'cth' + (cur.theme === v ? ' on' : ''), 'data-theme': v, 'aria-label': l, title: l, onclick: async e => {
-    if (await setPref({ theme: v })) { sw.forEach(b => b.classList.toggle('on', b.dataset.theme === v)); }
+  const cur = { ...(prefs.get(id) || { theme: '', pinned: false }) };
+  const sw = CHAT_THEMES.map(([v, l]) => h('button', { class: 'cth' + (splitTheme(cur.theme).name === v ? ' on' : ''), 'data-theme': v, 'aria-label': l, title: l, onclick: async e => {
+    const keep = splitTheme(cur.theme).bub, nv = v + (keep ? '~' + keep : '');
+    if (await setPref({ theme: nv })) { cur.theme = nv; sw.forEach(b => b.classList.toggle('on', b.dataset.theme === v)); }
+  } }));
+  const bw = BUBBLES.map(c => h('button', { class: 'cth bub' + (splitTheme(cur.theme).bub === c ? ' on' : ''), 'data-c': c, style: c ? 'background:#' + c : '', 'aria-label': c || 'défaut', onclick: async () => {
+    const nv = splitTheme(cur.theme).name + (c ? '~' + c : '');
+    if (await setPref({ theme: nv })) { cur.theme = nv; bw.forEach(b => b.classList.toggle('on', b.dataset.c === c)); }
   } }));
   openModal(h('h3', { text: 'Cette discussion' }),
+    h('button', { class: 's-row link', onclick: () => { closeModal(); searchChat(); } }, ic('search', 20), h('div', { class: 'grow', text: EN ? 'Search in this chat' : 'Chercher dans la discussion' })),
     h('button', { class: 's-row link', onclick: async () => { const want = !pinnedChat(id); if (await setPref({ pinned: want })) { toast(want ? 'Discussion épinglée' : 'Discussion détachée'); closeModal(); } } },
       ic('pin', 20), h('div', { class: 'grow', text: pinnedChat(id) ? 'Détacher du haut de la liste' : 'Épingler en haut de la liste' })),
     h('div', { class: 's-label', style: 'margin:16px 0 8px', text: 'Fond de la discussion' }),
     h('div', { class: 'cth-grid' }, sw),
+    h('div', { class: 's-label', style: 'margin:16px 0 8px', text: EN ? 'My bubble colour' : 'Couleur de mes bulles' }),
+    h('div', { class: 'cth-grid' }, bw),
     h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Fermer', onclick: closeModal })));
 };
 function renderThread(keep) {
@@ -962,14 +1047,16 @@ $('photo-input').onchange = async e => {
   const f = e.target.files[0]; e.target.value = '';
   if (f && chatId) sendPhoto(f);
 };
+let onceNext = false;
+$('once-btn').onclick = () => { onceNext = !onceNext; $('once-btn').classList.toggle('on', onceNext); toast(onceNext ? (EN ? 'Next photo: view once' : 'Prochaine photo : vue unique') : (EN ? 'View-once off' : 'Vue unique désactivée')); };
 async function sendPhoto(file) {
-  const to = chatId;
+  const to = chatId, once = onceNext; onceNext = false; $('once-btn').classList.remove('on');
   let p; try { p = await prepareImage(file); } catch { return toast('Photo illisible. Essaie une image JPEG ou PNG.'); }
   const m = { id: 'tmp' + Date.now(), sender: me.id, recipient: to, kind: 'image', body: JSON.stringify({ id: '', w: p.w, h: p.h }), created: Date.now(), read: 0, pending: true, local: URL.createObjectURL(p.blob) };
   addPending(m);
   try {
     const { id } = await uploadMedia(p.blob);
-    socket.emit('msg:send', { to, kind: 'image', body: JSON.stringify({ id, w: p.w, h: p.h }), ref: takeRef() }, res => { if (res?.error) dropPending(m, res.error); });
+    socket.emit('msg:send', { to, kind: 'image', once, body: JSON.stringify({ id, w: p.w, h: p.h }), ref: takeRef() }, res => { if (res?.error) dropPending(m, res.error); });
   } catch (ex) { dropPending(m, ex.message); }
 }
 
@@ -1851,6 +1938,7 @@ function renderSettings() {
       sRow({ icon: 'archive', color: TILE.purple, title: 'Archive des stories', sub: 'Retrouve toutes tes anciennes stories', onclick: openArchive }),
       sRow({ icon: 'photo', color: TILE.teal, title: 'Qualité des envois', sub: 'Maximale : aucune perte. Normale : plus léger.', right: qualitySeg() })),
     h('div', { class: 's-group' },
+      sRow({ icon: 'star', color: TILE.orange, title: EN ? 'Starred messages' : 'Messages favoris', onclick: starredPage }),
       sRow({ icon: 'moon', color: TILE.purple, title: EN ? 'Appearance' : 'Apparence', right: modeSeg() }),
       sRow({ icon: 'palette', color: TILE.pink, title: 'Couleur', right: accentPicker() }),
       sRow({ icon: 'globe', color: TILE.blue, title: 'Langue', right: langSeg() })),
@@ -2859,7 +2947,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.19-8';
+const VERSION = '2026.12.20-1';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {

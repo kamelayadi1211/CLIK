@@ -1,0 +1,8 @@
+ALTER TABLE messages ADD COLUMN once INTEGER DEFAULT 0;
+ALTER TABLE messages ADD COLUMN opened INTEGER DEFAULT 0;
+CREATE TABLE IF NOT EXISTS message_stars (
+  user_id INTEGER NOT NULL,
+  msg_id INTEGER NOT NULL,
+  created INTEGER NOT NULL,
+  PRIMARY KEY (user_id, msg_id)
+);

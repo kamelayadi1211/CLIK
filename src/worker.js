@@ -93,6 +93,7 @@ function throttled(ip) {
 }
 
 
+const maskOnce = m => (m && m.once ? { ...m, body: JSON.stringify({ once: m.opened ? 2 : 1 }) } : m);
 async function groupMembers(env, gid) { return (await env.DB.prepare('SELECT user_id FROM group_members WHERE group_id = ?').bind(gid).all()).results.map(r => r.user_id); }
 async function groupPing(env, gid, type, payload) { for (const uid of await groupMembers(env, gid)) { try { await hub(env).notify(uid, type, payload); } catch {} } }
 async function groupSys(env, gid, text) {
@@ -314,6 +315,7 @@ async function eraseUser(env, id) {
       db.prepare('DELETE FROM story_views WHERE user_id = ?1 OR story_id IN (SELECT id FROM stories WHERE user_id = ?1)').bind(id),
       db.prepare('DELETE FROM posts WHERE user_id = ?').bind(id), db.prepare('DELETE FROM stories WHERE user_id = ?').bind(id), db.prepare('DELETE FROM reels WHERE user_id = ?').bind(id),
       db.prepare('DELETE FROM messages WHERE sender = ?1 OR recipient = ?1').bind(id),
+      db.prepare('DELETE FROM message_stars WHERE user_id = ?').bind(id),
       db.prepare('DELETE FROM group_members WHERE user_id = ?').bind(id),
       db.prepare('UPDATE group_messages SET deleted = 1, body = \'\' WHERE sender = ?').bind(id),
       db.prepare('DELETE FROM follows WHERE follower = ?1 OR followee = ?1').bind(id),
@@ -659,7 +661,7 @@ async function api(req, env, url) {
     const peer = Number(body.peer);
     if (!peer) return err('Discussion introuvable.', 404);
     const cur = await db.prepare('SELECT theme, pinned FROM chat_prefs WHERE user_id = ? AND peer_id = ?').bind(me.id, peer).first() || { theme: '', pinned: 0 };
-    const theme = typeof body.theme === 'string' ? (/^[a-z0-9]{0,12}$/.test(body.theme) ? body.theme : '') : (cur.theme || '');
+    const theme = typeof body.theme === 'string' ? (/^[a-z0-9]{0,12}(~[0-9a-f]{6})?$/.test(body.theme) ? body.theme : '') : (cur.theme || '');
     const pinned = typeof body.pinned === 'boolean' ? (body.pinned ? 1 : 0) : cur.pinned;
     if (pinned && !cur.pinned) {
       const n = await db.prepare('SELECT COUNT(*) AS n FROM chat_prefs WHERE user_id = ? AND pinned = 1').bind(me.id).first();
@@ -1300,14 +1302,14 @@ async function api(req, env, url) {
       WITH p AS (
         SELECT CASE WHEN sender = ?1 THEN recipient ELSE sender END AS pid, MAX(id) AS last_id
         FROM messages WHERE sender = ?1 OR recipient = ?1 GROUP BY pid)
-      SELECT p.pid, u.username, u.name, u.avatar, u.verified, u.vstyle, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read, m.deleted,
+      SELECT p.pid, u.username, u.name, u.avatar, u.verified, u.vstyle, m.id, m.sender, m.recipient, m.kind, m.body, m.created, m.read, m.deleted, m.once, m.opened,
         (SELECT COUNT(*) FROM messages WHERE sender = p.pid AND recipient = ?1 AND read = 0 AND deleted = 0) AS unread
       FROM p JOIN users u ON u.id = p.pid JOIN messages m ON m.id = p.last_id
       ORDER BY p.last_id DESC`).bind(me.id).all();
     return json({
       conversations: results.map(r => ({
         user: publicUser({ id: r.pid, username: r.username, name: r.name, avatar: r.avatar, verified: r.verified, vstyle: r.vstyle }),
-        last: { id: r.id, sender: r.sender, recipient: r.recipient, kind: r.kind, body: r.body, created: r.created, read: r.read, deleted: r.deleted },
+        last: maskOnce({ id: r.id, sender: r.sender, recipient: r.recipient, kind: r.kind, body: r.body, created: r.created, read: r.read, deleted: r.deleted, once: r.once, opened: r.opened }),
         unread: r.unread,
       })),
       muted: (await db.prepare('SELECT peer_id FROM mutes WHERE user_id = ?').bind(me.id).all()).results.map(x => x.peer_id),
@@ -1330,7 +1332,8 @@ async function api(req, env, url) {
       db.prepare('SELECT 1 AS x FROM blocks WHERE blocker = ? AND blocked = ?').bind(me.id, other)]);
     if (upd.meta.changes) await hub(env).notify(other, 'msg:read', { by: me.id });
     const blocked = !!bl.results.length;
-    return json({ messages: results.reverse(), user, blocked, more: results.length === 60 });
+    for (const r of results) if (r.once && r.opened && Date.now() - r.opened > 600e3 && r.body.includes('"id"')) { try { await hub(env).deleteMedia(JSON.parse(r.body).id, r.sender); await db.prepare("UPDATE messages SET body = '{}' WHERE id = ?").bind(r.id).run(); r.body = '{}'; } catch {} }
+    return json({ messages: results.reverse().map(maskOnce), user, blocked, more: results.length === 60 });
   }
 
   if (path === '/api/messages/delete' && req.method === 'POST') {
@@ -1350,6 +1353,37 @@ async function api(req, env, url) {
     const posts = (await db.prepare(`SELECT p.id, u.id AS uid, p.media, p.caption, p.meta, p.created, u.username, u.name, u.avatar, u.verified, u.vstyle FROM posts p JOIN users u ON u.id = p.user_id WHERE lower(p.caption) LIKE ?1 AND ${NOT_BLOCKED('p.user_id')} AND ${CAN_SEE('p.user_id')} ORDER BY p.id DESC LIMIT 60`).bind(like, me.id).all()).results;
     const reels = (await db.prepare(`SELECT r.id, u.id AS uid, r.media, r.caption, r.created, u.username, u.name, u.avatar, u.verified, u.vstyle FROM reels r JOIN users u ON u.id = r.user_id WHERE lower(r.caption) LIKE ?1 AND ${NOT_BLOCKED('r.user_id')} AND ${CAN_SEE('r.user_id')} ORDER BY r.id DESC LIMIT 30`).bind(like, me.id).all()).results;
     return json({ tag: t, posts: posts.map(x => ({ ...x, user: publicUser({ ...x, id: x.uid }) })), reels: reels.map(x => ({ ...x, user: publicUser({ ...x, id: x.uid }) })) });
+  }
+
+  if (path === '/api/messages/open' && req.method === 'POST') {
+    const msg = await db.prepare('SELECT * FROM messages WHERE id = ? AND recipient = ? AND once = 1 AND deleted = 0').bind(Number(body.id), me.id).first();
+    if (!msg) return err('Photo introuvable.', 404);
+    if (msg.opened) return err('Cette photo a déjà été ouverte.', 410);
+    await db.prepare('UPDATE messages SET opened = ?, read = 1 WHERE id = ?').bind(now(), msg.id).run();
+    await hub(env).notify(msg.sender, 'msg:opened', { id: msg.id });
+    return json({ body: msg.body });
+  }
+  if (path === '/api/messages/open-done' && req.method === 'POST') {
+    const msg = await db.prepare('SELECT * FROM messages WHERE id = ? AND recipient = ? AND once = 1 AND opened > 0').bind(Number(body.id), me.id).first();
+    if (msg && msg.body.includes('"id"')) { try { await hub(env).deleteMedia(JSON.parse(msg.body).id, msg.sender); } catch {} await db.prepare("UPDATE messages SET body = '{}' WHERE id = ?").bind(msg.id).run(); }
+    return json({ ok: true });
+  }
+  if (path === '/api/search/messages' && req.method === 'GET') {
+    const peer = Number(url.searchParams.get('peer')), q = String(url.searchParams.get('q') || '').trim().slice(0, 60).replace(/[\\%_]/g, c => '\\' + c);
+    if (!peer || q.length < 2) return json({ results: [] });
+    const { results } = await db.prepare("SELECT id, sender, body, created FROM messages WHERE ((sender = ?1 AND recipient = ?2) OR (sender = ?2 AND recipient = ?1)) AND kind = 'text' AND deleted = 0 AND body LIKE ?3 ESCAPE '\\' ORDER BY id DESC LIMIT 40").bind(me.id, peer, '%' + q + '%').all();
+    return json({ results });
+  }
+  if (path === '/api/stars' && req.method === 'GET') {
+    const { results } = await db.prepare(`SELECT m.id, m.sender, m.recipient, m.kind, m.body, m.created, u.id AS uid, u.username, u.name, u.avatar, u.verified, u.vstyle FROM message_stars s JOIN messages m ON m.id = s.msg_id JOIN users u ON u.id = CASE WHEN m.sender = ?1 THEN m.recipient ELSE m.sender END WHERE s.user_id = ?1 AND m.deleted = 0 AND m.once = 0 ORDER BY s.created DESC LIMIT 200`).bind(me.id).all();
+    return json({ stars: results.map(r => ({ id: r.id, sender: r.sender, kind: r.kind, body: r.body, created: r.created, user: publicUser({ id: r.uid, username: r.username, name: r.name, avatar: r.avatar, verified: r.verified, vstyle: r.vstyle }) })), ids: results.map(r => r.id) });
+  }
+  if (path === '/api/stars' && req.method === 'POST') {
+    const msg = await db.prepare('SELECT id FROM messages WHERE id = ?1 AND (sender = ?2 OR recipient = ?2) AND deleted = 0 AND once = 0').bind(Number(body.id), me.id).first();
+    if (!msg) return err('Message introuvable.', 404);
+    if (body.on) await db.prepare('INSERT OR IGNORE INTO message_stars(user_id, msg_id, created) VALUES (?,?,?)').bind(me.id, msg.id, now()).run();
+    else await db.prepare('DELETE FROM message_stars WHERE user_id = ? AND msg_id = ?').bind(me.id, msg.id).run();
+    return json({ on: !!body.on });
   }
 
   if (path === '/api/poll/vote' && req.method === 'POST') {
@@ -1628,10 +1662,10 @@ export class Hub extends DurableObject {
     return !!(await this.env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
   }
 
-  async saveMessage(sender, recipient, kind, body, ref) {
-    const msg = await this.env.DB.prepare('INSERT INTO messages(sender, recipient, kind, body, created, ref) VALUES (?,?,?,?,?,?) RETURNING *')
-      .bind(sender, recipient, kind, body, now(), ref ? JSON.stringify(ref) : null).first();
-    const payload = { ...msg, from: await this.user(sender), to: await this.user(recipient) };
+  async saveMessage(sender, recipient, kind, body, ref, once) {
+    const msg = await this.env.DB.prepare('INSERT INTO messages(sender, recipient, kind, body, created, ref, once) VALUES (?,?,?,?,?,?,?) RETURNING *')
+      .bind(sender, recipient, kind, body, now(), ref ? JSON.stringify(ref) : null, once ? 1 : 0).first();
+    const payload = { ...maskOnce(msg), from: await this.user(sender), to: await this.user(recipient) };
     this.sendTo(sender, 'msg:new', payload);
     if (recipient !== sender) this.sendTo(recipient, 'msg:new', payload);
     return msg;
@@ -1707,7 +1741,7 @@ export class Hub extends DurableObject {
             if (st) ref = { k: 'story', id: st.id, media: st.kind === 'image' ? st.media : '', to };
           }
         }
-        const msg = await this.saveMessage(me.id, to, kind, body, ref);
+        const msg = await this.saveMessage(me.id, to, kind, body, ref, kind === 'image' && d.once === true);
         ack({ ok: true, id: msg.id });
         if (!(await this.env.DB.prepare('SELECT 1 FROM mutes WHERE user_id = ? AND peer_id = ?').bind(to, me.id).first())) await this.maybePush(to, { title: me.name, body: kind === 'text' ? body.slice(0, 120) : kind === 'image' ? '📷 Photo' : kind === 'poll' ? '📊 Sondage' : '🎤 Message vocal', tag: 'msg-' + me.id });
         return;
