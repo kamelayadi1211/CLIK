@@ -1580,7 +1580,14 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 .auth-form #auth-submit:active{transform:scale(.96)}
 @keyframes btn-breathe{50%{transform:scale(1.03);box-shadow:0 8px 24px rgba(255,59,141,.45)}}
 @keyframes btn-shine{0%,55%{left:-60%}100%{left:130%}}
-@media (prefers-reduced-motion:reduce){.wm-spin,.auth-form #auth-submit,.auth-form #auth-submit::after{animation:none!important}}
+
 :root[data-theme="y2k"] body:has(#auth:not([hidden]))::before{display:none}
 #auth{background:radial-gradient(circle at 50% 18%,#fff,var(--bg) 70%)!important}
 :root[data-mode="dark"] #auth{background:var(--bg)!important}
+
+/* la petite étoile et le bouton restent animés même si Windows/iOS réduit les animations (demandé) */
+@media (prefers-reduced-motion:reduce){
+  .wm-live img.wm-spin{animation-name:wm-turn,wm-glow!important;animation-duration:6s,2.4s!important;animation-iteration-count:infinite!important;animation-timing-function:linear,ease-in-out!important;animation-direction:normal,alternate!important}
+  .auth-form #auth-submit{animation-name:btn-breathe!important;animation-duration:2.6s!important;animation-iteration-count:infinite!important}
+  .auth-form #auth-submit::after{animation-name:btn-shine!important;animation-duration:3.2s!important;animation-iteration-count:infinite!important}
+}
