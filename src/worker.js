@@ -249,7 +249,33 @@ const parseMeta = r => { let m = null; try { m = r.meta ? JSON.parse(r.meta) : n
 /* ---------- e-mail + codes ---------- */
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const sha = async t => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t))));
+// envoi direct par SMTP (ex. Gmail avec un « mot de passe d'application ») : aucun domaine nécessaire
+async function smtpSend(env, to, subject, text) {
+  const { connect } = await import('cloudflare:sockets');
+  const host = env.SMTP_HOST || 'smtp.gmail.com', port = Number(env.SMTP_PORT || 465);
+  const sock = connect({ hostname: host, port }, { secureTransport: env.SMTP_TLS === 'off' ? 'off' : 'on', allowHalfOpen: false });
+  const w = sock.writable.getWriter(), rd = sock.readable.getReader(), enc = new TextEncoder(), dec = new TextDecoder();
+  let buf = '';
+  const line = async () => { for (;;) { const i = buf.indexOf('\r\n'); if (i >= 0) { const l = buf.slice(0, i); buf = buf.slice(i + 2); return l; } const { value, done } = await rd.read(); if (done) throw new Error('smtp closed'); buf += dec.decode(value); } };
+  const reply = async () => { let l, all = ''; do { l = await line(); all += l + '\n'; } while (/^\d{3}-/.test(l)); return { code: Number(all.slice(0, 3)), text: all.trim() }; };
+  const send = async (cmd, ok) => { await w.write(enc.encode(cmd + '\r\n')); const r = await reply(); if (!ok.includes(r.code)) throw new Error(cmd.slice(0, 10) + ' -> ' + r.text.slice(0, 160)); return r; };
+  const b64 = str => { let bin = ''; for (const b of enc.encode(str)) bin += String.fromCharCode(b); return btoa(bin); };
+  try {
+    const g = await reply(); if (g.code !== 220) throw new Error('greeting ' + g.text);
+    await send('EHLO clik', [250]);
+    await send('AUTH LOGIN', [334]); await send(b64(env.SMTP_USER), [334]); await send(b64(env.SMTP_PASS), [235]);
+    const fromAddr = env.SMTP_FROM || env.SMTP_USER;
+    await send('MAIL FROM:<' + fromAddr + '>', [250]); await send('RCPT TO:<' + to + '>', [250, 251]); await send('DATA', [354]);
+    const body = b64(text).replace(/(.{76})/g, '$1\r\n');
+    const msg = ['From: Clik <' + fromAddr + '>', 'To: <' + to + '>', 'Subject: =?UTF-8?B?' + b64(subject) + '?=', 'Date: ' + new Date().toUTCString(), 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', 'Content-Transfer-Encoding: base64', '', body, '.'].join('\r\n');
+    await send(msg, [250]);
+    try { await w.write(enc.encode('QUIT\r\n')); } catch {}
+    return { ok: true };
+  } catch (e) { console.error('smtp', String(e.message || e)); return { ok: false, reason: String(e.message || e).slice(0, 160) }; }
+  finally { try { sock.close(); } catch {} }
+}
 async function sendMail(env, to, subject, text) {
+  if (env.SMTP_USER && env.SMTP_PASS) { const r = await smtpSend(env, to, subject, text); if (r.ok) return r; if (!env.RESEND_API_KEY) return { ...r, smtp: true }; }
   if (!env.RESEND_API_KEY) return { ok: false, missing: true };
   const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px;color:#111;max-width:420px"><p>${text.replace(/\n/g, '<br>')}</p></div>`;
   try {
@@ -284,7 +310,7 @@ async function issueCode(env, user, email, purpose, lang) {
   if (!m.ok) {
     await env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose).run();   // échec d'envoi : pas d'attente, on peut réessayer tout de suite
     if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
-    const msg = m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).'
+    const msg = m.smtp ? 'Le serveur e-mail (SMTP) a refusé l’envoi. Vérifie SMTP_USER et SMTP_PASS (mot de passe d’application Gmail).' : m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).'
       : m.status === 401 || m.status === 403 && /api key/i.test(m.reason || '') ? 'La clé Resend est refusée. Vérifie la clé dans Cloudflare.'
       : /only send testing emails|verify a domain|own email/i.test(m.reason || '') ? 'Resend n’envoie qu’à l’adresse de son propriétaire tant qu’aucun domaine n’est vérifié. Utilise l’e-mail de ton compte Resend, ou vérifie un domaine.'
       : 'Impossible d’envoyer l’e-mail pour le moment.' + (m.reason ? ' (' + m.reason + ')' : '');
