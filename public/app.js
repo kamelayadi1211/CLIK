@@ -1043,7 +1043,43 @@ async function uploadMedia(blob, onP) {
   }
   return api('/api/media/finish', { id: st.id });
 }
-$('attach').onclick = () => $('photo-input').click();
+// Android (app .apk) : grille de photos récentes sous la zone de message, sans ouvrir la galerie
+const GAL = () => { try { return window.Capacitor?.getPlatform?.() === 'android' ? window.Capacitor.Plugins?.Gallery : null; } catch { return null; } };
+let galEl = null;
+function closeGallery() { galEl?.remove(); galEl = null; $('attach').classList.remove('on'); }
+async function openGallery() {
+  const G = GAL(); if (!G) return $('photo-input').click();
+  if (galEl) return closeGallery();
+  const sel = [], grid = h('div', { class: 'gal-grid' }), bar = h('button', { class: 'gal-send', hidden: true });
+  const cam = h('button', { class: 'gal-btn', type: 'button', onclick: () => { $('photo-input').setAttribute('capture', 'environment'); $('photo-input').click(); setTimeout(() => $('photo-input').removeAttribute('capture'), 800); } }, ic('camera', 20), h('span', { text: EN ? 'Camera' : 'Photo' }));
+  const all = h('button', { class: 'gal-btn', type: 'button', onclick: () => $('photo-input').click() }, ic('photo', 20), h('span', { text: EN ? 'All' : 'Tout' }));
+  galEl = h('div', { class: 'gal-sheet' }, h('div', { class: 'gal-top' }, h('b', { text: EN ? 'Recent' : 'Récents' }), h('span', { class: 'grow' }), cam, all, h('button', { class: 'gal-btn', type: 'button', 'aria-label': 'Fermer', onclick: closeGallery }, ic('close', 20))), grid, bar);
+  $('composer').after(galEl); $('attach').classList.add('on');
+  const paintBar = () => { bar.hidden = !sel.length; bar.textContent = (EN ? 'Send ' : 'Envoyer ') + (sel.length > 1 ? sel.length + (EN ? ' photos' : ' photos') : (EN ? 'photo' : 'la photo')); grid.querySelectorAll('.gal-t').forEach(t => { const i = sel.indexOf(t.dataset.id); t.classList.toggle('on', i >= 0); t.querySelector('i').textContent = i >= 0 ? i + 1 : ''; }); };
+  let offset = 0, busy = false, done = false;
+  const more = async () => {
+    if (busy || done) return; busy = true;
+    try {
+      const r = await G.list({ limit: 24, offset });
+      offset += 24; if (r.items.length < 24) done = true;
+      r.items.forEach(it => grid.append(h('button', { class: 'gal-t', type: 'button', 'data-id': it.id, onclick: () => { const i = sel.indexOf(it.id); if (i >= 0) sel.splice(i, 1); else if (sel.length < 10) sel.push(it.id); paintBar(); } }, h('img', { src: it.thumb, alt: '' }), h('i'))));
+    } catch (ex) {
+      done = true;
+      if (!grid.children.length) grid.replaceWith(h('div', { class: 'gal-deny' }, h('p', { text: EN ? 'Allow access to your photos to see them here.' : 'Autorise l’accès à tes photos pour les voir ici.' }), h('button', { class: 'btn-small primary', type: 'button', text: EN ? 'Choose from gallery' : 'Ouvrir la galerie', onclick: () => $('photo-input').click() })));
+    }
+    busy = false;
+  };
+  grid.addEventListener('scroll', () => { if (grid.scrollTop + grid.clientHeight > grid.scrollHeight - 200) more(); });
+  bar.onclick = async () => {
+    const ids = sel.slice(); closeGallery();
+    for (const id of ids) {
+      try { const r = await G.read({ id }); const bin = atob(r.data), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); await sendPhoto(new File([u8], 'photo.jpg', { type: 'image/jpeg' })); }
+      catch { toast(EN ? 'Could not read this photo.' : 'Impossible de lire cette photo.'); }
+    }
+  };
+  more();
+}
+$('attach').onclick = () => (GAL() ? openGallery() : $('photo-input').click());
 $('poll-btn').onclick = () => {
   if (!chatId) return;
   const q = h('input', { maxlength: 120, placeholder: EN ? 'Question' : 'Question' });
@@ -3057,7 +3093,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-5';
+const VERSION = '2026.12.21-6';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
