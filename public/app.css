@@ -1590,3 +1590,15 @@ input,textarea,select,label,button,.s-group,.ep-row{overscroll-behavior:auto}
 .wm-live img.wm-spin{animation-name:wm-turn,wm-glow!important;animation-duration:6s,2.4s!important;animation-iteration-count:infinite!important;animation-timing-function:linear,ease-in-out!important;animation-direction:normal,alternate!important;animation-delay:0s!important}
 .auth-form #auth-submit{animation-name:btn-breathe!important;animation-duration:2.6s!important;animation-iteration-count:infinite!important;animation-delay:0s!important}
 .auth-form #auth-submit::after{animation-name:btn-shine!important;animation-duration:3.2s!important;animation-iteration-count:infinite!important;animation-delay:0s!important}
+
+/* V36 : petites météorites sur l'écran de connexion */
+#auth{position:relative;overflow:hidden}
+#auth>*:not(.meteors){position:relative;z-index:1}
+.meteors{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:0}
+.meteors i{position:absolute;width:var(--l);height:2px;border-radius:2px;background:linear-gradient(90deg,rgba(31,75,255,0),rgba(31,75,255,.55));transform:rotate(35deg) translateX(-140px);opacity:0;animation:meteor var(--d) linear var(--w) infinite!important}
+.meteors i::after{content:"";position:absolute;right:-1px;top:-1.5px;width:5px;height:5px;border-radius:50%;background:#1f4bff;box-shadow:0 0 8px 2px rgba(31,75,255,.55)}
+.meteors i.p{background:linear-gradient(90deg,rgba(255,59,141,0),rgba(255,59,141,.6))}
+.meteors i.p::after{background:#ff3b8d;box-shadow:0 0 8px 2px rgba(255,59,141,.6)}
+:root[data-mode="dark"] .meteors i{background:linear-gradient(90deg,rgba(150,180,255,0),rgba(190,210,255,.8))}
+:root[data-mode="dark"] .meteors i::after{background:#fff;box-shadow:0 0 8px 2px rgba(190,210,255,.8)}
+@keyframes meteor{0%{opacity:0;transform:rotate(35deg) translateX(-60px)}8%{opacity:1}55%{opacity:1}70%,100%{opacity:0;transform:rotate(35deg) translateX(420px)}}
