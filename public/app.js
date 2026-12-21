@@ -1379,8 +1379,8 @@ function statusModal(p, st) {
       res.replaceChildren(h('p', { class: 'hint-box', text: 'Recherche…' }));
       try {
         const r = await api('/api/music?q=' + encodeURIComponent(term));
-        res.replaceChildren(...(r.results.length ? r.results.filter(x => x.previewUrl).map(x => h('button', { class: 's-row link', onclick: () => { music = { title: x.trackName, artist: x.artistName, url: x.previewUrl, art: x.artworkUrl60 || '' }; paintChosen(); res.replaceChildren(); q.value = ''; if (prev) prev.pause(); } },
-          h('img', { src: x.artworkUrl60, alt: '', style: 'width:40px;height:40px;border-radius:8px' }), h('div', { class: 'grow' }, h('b', { text: x.trackName }), h('small', { text: x.artistName })))) : [h('p', { class: 'hint-box', text: 'Rien trouvé.' })]));
+        res.replaceChildren(...(r.results.length ? r.results.filter(x => x.previewUrl).map(x => h('button', { class: 's-row link', onclick: () => { music = { title: x.trackName, artist: x.artistName, url: x.previewUrl, art: x.artworkUrl100 || x.artworkUrl60 || '' }; paintChosen(); res.replaceChildren(); q.value = ''; if (prev) prev.pause(); } },
+          (x.artworkUrl100 || x.artworkUrl60) ? h('img', { src: x.artworkUrl100 || x.artworkUrl60, alt: '', style: 'width:40px;height:40px;border-radius:8px;object-fit:cover', referrerpolicy: 'no-referrer' }) : h('span', { style: 'width:40px;height:40px;border-radius:8px;background:var(--hover);display:grid;place-items:center' }, ic('mic', 16)), h('div', { class: 'grow' }, h('b', { text: x.trackName }), h('small', { text: x.artistName })))) : [h('p', { class: 'hint-box', text: 'Rien trouvé.' })]));
       } catch { res.replaceChildren(h('p', { class: 'hint-box', text: 'Recherche indisponible pour l’instant.' })); }
     }, 350);
   };
@@ -1765,7 +1765,7 @@ function setActBadge(n) {
 const bumpAct = () => setActBadge(actCount + 1);
 (function mountActBtn() {
   const btn = h('button', { id: 'act-btn', class: 'icon-btn', 'aria-label': 'Activité', onclick: () => openActivity() }, ic('heart', 24), h('span', { class: 'act-badge', hidden: true }));
-  const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('group', 24));
+  const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, h('span', { class: 'g-ic' }, ic('group', 24)), h('span', { class: 'p-ic' }, ic('plus', 26)));
   document.querySelector('#side .side-head').append(gb, btn);
 })();
 function actText(it) {
@@ -3024,7 +3024,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-2';
+const VERSION = '2026.12.21-3';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
