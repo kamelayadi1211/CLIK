@@ -1765,8 +1765,11 @@ function setActBadge(n) {
 const bumpAct = () => setActBadge(actCount + 1);
 (function mountActBtn() {
   const btn = h('button', { id: 'act-btn', class: 'icon-btn', 'aria-label': 'Activité', onclick: () => openActivity() }, ic('heart', 24), h('span', { class: 'act-badge', hidden: true }));
-  const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, h('span', { class: 'g-ic' }, ic('group', 24)), h('span', { class: 'p-ic' }, ic('plus', 26)));
+  const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('group', 24));
   document.querySelector('#side .side-head').append(gb, btn);
+  // téléphone : simple « + » noir à droite de la ligne « Discussions »
+  const lab = $('side-label'), row = h('div', { class: 'side-label-row' });
+  lab.parentNode.insertBefore(row, lab); row.append(lab, h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
 })();
 function actText(it) {
   switch (it.kind) {
@@ -3024,7 +3027,39 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-3';
+const VERSION = '2026.12.21-4';
+// la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
+(function () {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const parse = c => { const m = /rgba?\(([^)]+)\)/.exec(c || ''); if (!m) return null; const [r, g, b, a = 1] = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r, g, b, a }; };
+  const sample = () => {
+    const w = innerWidth;
+    for (const x of [w / 2, w * .15, w * .85]) {
+      let el = document.elementFromPoint(x, 3);
+      while (el && el !== document.documentElement) {
+        const cs = getComputedStyle(el); const c = parse(cs.backgroundColor);
+        if (c && c.a > .9) return c;
+        const g = /rgba?\([^)]*\)/.exec(cs.backgroundImage || ''); if (g) { const gc = parse(g[0]); if (gc && gc.a > .9) return gc; }
+        el = el.parentElement;
+      }
+    }
+    return parse(getComputedStyle(document.body).backgroundColor);
+  };
+  let t;
+  const sync = () => {
+    let c = sample(); if (!c) return;
+    const modal = document.getElementById('modal');
+    if (modal && !modal.hidden) { const k = .55; c = { r: c.r * (1 - k) + 11 * k, g: c.g * (1 - k) + 11 * k, b: c.b * (1 - k) + 15 * k }; }
+    const hex = '#' + [c.r, c.g, c.b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
+    if (meta && meta.content !== hex) meta.setAttribute('content', hex);
+    document.documentElement.style.backgroundColor = hex;
+  };
+  const later = () => { clearTimeout(t); t = setTimeout(sync, 90); };
+  new MutationObserver(later).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-view', 'data-tab', 'data-mode'] });
+  new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode', 'class'] });
+  addEventListener('resize', later); addEventListener('orientationchange', later); document.addEventListener('transitionend', later);
+  setTimeout(sync, 300); setInterval(sync, 2500);
+})();
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
