@@ -1624,6 +1624,32 @@ function groupRow(g) {
       h('div', { class: 'row-sub' + (g.unread ? ' strong' : ''), text: groupPreview(g) })),
     g.unread && !g.muted ? h('span', { class: 'badge', text: g.unread > 99 ? '99+' : g.unread }) : null);
 }
+// « Instantané » : prends une photo, choisis les amis, elle ne peut être vue qu'une fois
+function instantFlow() {
+  const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+  document.body.append(inp);
+  inp.onchange = async () => {
+    const f = inp.files[0]; inp.remove(); if (!f) return;
+    let p; try { p = await prepareImage(f); } catch { return toast(EN ? 'Unreadable photo.' : 'Photo illisible.'); }
+    const picked = new Set(), url = URL.createObjectURL(p.blob);
+    const go = h('button', { class: 'ng-go', text: EN ? 'Send' : 'Envoyer', disabled: true });
+    const list = h('div', { class: 'ng-list' });
+    const users = [...convos.values()].map(c => c.user).filter(Boolean);
+    const paint = () => { list.replaceChildren(...users.map(u => h('button', { class: 'ng-row' + (picked.has(u.id) ? ' on' : ''), onclick: () => { picked.has(u.id) ? picked.delete(u.id) : picked.add(u.id); paint(); } }, avatar(u, 46), h('div', { class: 'ng-who' }, h('b', { text: u.name }), h('span', { text: u.username })), h('i', { class: 'ng-check' }, picked.has(u.id) ? ic('check', 16) : '')))); go.disabled = !picked.size; };
+    const pg = openPage(EN ? 'Instant photo' : 'Photo instantanée', { right: go, onClose: () => URL.revokeObjectURL(url) });
+    pg.body.classList.add('ng-body');
+    pg.body.append(h('div', { class: 'in-prev' }, h('img', { src: url, alt: '' }), h('p', { text: EN ? 'They can open it once, then it disappears.' : 'Ils pourront l’ouvrir une seule fois, puis elle disparaît.' })), h('div', { class: 'ng-title', text: EN ? 'Send to' : 'Envoyer à' }), list);
+    paint();
+    go.onclick = async () => {
+      go.disabled = true; const ids = [...picked]; let bad = 0;
+      for (const to of ids) {
+        try { const { id } = await uploadMedia(p.blob); await new Promise(res => socket.emit('msg:send', { to, kind: 'image', once: true, body: JSON.stringify({ id, w: p.w, h: p.h }) }, r => { if (r?.error) bad++; res(); })); } catch { bad++; }
+      }
+      pg.close(); toast(bad ? (EN ? 'Some could not be sent.' : 'Certains envois ont échoué.') : (EN ? 'Instant sent ✓' : 'Instantané envoyé ✓'));
+    };
+  };
+  inp.click();
+}
 function newGroupModal() {
   if (!matchMedia('(max-width:820px)').matches) return newGroupModalDesk();
   const picked = new Map();
@@ -1835,7 +1861,7 @@ const bumpAct = () => setActBadge(actCount + 1);
   document.querySelector('#side .side-head').append(gb, btn);
   // téléphone : simple « + » noir à droite de la ligne « Discussions »
   const lab = $('side-label'), row = h('div', { class: 'side-label-row' });
-  lab.parentNode.insertBefore(row, lab); row.append(lab, h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
+  lab.parentNode.insertBefore(row, lab); row.append(lab, h('button', { id: 'instant-btn', 'aria-label': EN ? 'Instant photo' : 'Photo instantanée', title: EN ? 'Instant photo (view once)' : 'Photo instantanée (vue une fois)', onclick: instantFlow }, ic('camera', 24)), h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
 })();
 function actText(it) {
   switch (it.kind) {
@@ -3093,7 +3119,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-6';
+const VERSION = '2026.12.21-7';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
