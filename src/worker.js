@@ -687,6 +687,14 @@ async function api(req, env, url) {
   }
 
   /* ----- statut du moment (texte + chanson, 24 h) ----- */
+  if (path === '/api/notes' && req.method === 'GET') {
+    const { results } = await db.prepare(`SELECT id, username, name, bio, avatar, verified, vstyle, link, status_text, status_music, status_at FROM users u
+      WHERE u.id != ?2 AND u.status_at > ?1 AND (COALESCE(u.status_text, '') != '' OR u.status_music IS NOT NULL)
+      AND EXISTS (SELECT 1 FROM follows f WHERE f.follower = ?2 AND f.followee = u.id AND f.pending = 0)
+      AND EXISTS (SELECT 1 FROM follows f WHERE f.follower = u.id AND f.followee = ?2 AND f.pending = 0)
+      AND ${NOT_BLOCKED('u.id')} ORDER BY u.status_at DESC LIMIT 40`).bind(now() - STATUS_HOURS * 3600e3, me.id).all();
+    return json({ notes: results.map(u => ({ user: publicUser(u), note: statusOf(u) })).filter(x => x.note) });
+  }
   if (path === '/api/status' && req.method === 'POST') {
     const text = String(body.text || '').trim().slice(0, 60);
     let music = null;

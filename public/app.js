@@ -516,7 +516,19 @@ async function loadConvos(pre) {
   mutedSet = new Set(muted || []);
   convos.clear();
   conversations.forEach(c => convos.set(c.user.id, c));
+  loadNotes();
 }
+// Notes : le statut (mot, humeur, chanson) de tes amis qui te suivent en retour, au-dessus de tes discussions
+async function loadNotes() {
+  const box = $('notes'); if (!box) return;
+  if (!matchMedia('(max-width:820px)').matches) { box.hidden = true; return; }
+  let list = []; try { list = (await api('/api/notes?_=' + Date.now())).notes || []; } catch {}
+  const bub = (st, mine) => h('div', { class: 'nt-bub' + (st ? '' : ' empty') + (mine ? ' mine' : '') }, st ? [st.text ? h('span', { text: st.text }) : null, st.music ? h('small', { text: '♪ ' + st.music.title }) : null] : h('span', { text: EN ? 'Share a thought…' : 'Écris une note…' }));
+  const item = (u, st, label, on, mine) => h('button', { class: 'nt-item', type: 'button', onclick: on }, bub(st, mine), avatar(u, 62, false), h('span', { class: 'nt-name', text: label }));
+  box.replaceChildren(item(me, me.status, EN ? 'Your note' : 'Ta note', () => statusModal(me, me.status, loadNotes), true), ...list.map(x => item(x.user, x.note, x.user.name.split(' ')[0], () => openChat(x.user.id))));
+  box.hidden = false;
+}
+
 const sortedConvos = () => [...convos.values()].sort((a, b) => (pinnedChat(b.user.id) - pinnedChat(a.user.id)) || ((b.last?.id || 0) - (a.last?.id || 0)));
 function updateBadges() {
   const n = [...convos.values()].reduce((s, c) => s + (c.unread || 0), 0) + [...groups.values()].reduce((s, g) => s + (g.muted ? 0 : g.unread || 0), 0);
@@ -1399,7 +1411,7 @@ function statusChip(p) {
   };
   return chip;
 }
-function statusModal(p, st) {
+function statusModal(p, st, then) {
   let music = st?.music || null, prev = null;
   const text = h('input', { value: st?.text || '', maxlength: 60, placeholder: 'À quoi tu penses ?' });
   const presets = h('div', { class: 'st-presets' }, ...[['🔴 Occupé', '🔴 Busy'], ['✈️ En voyage', '✈️ Traveling'], ['💼 Au travail', '💼 Working'], ['📚 J’étudie', '📚 Studying'], ['🎧 Chill', '🎧 Chilling'], ['😴 Dors', '😴 Sleeping']].map(([fr, en]) => h('button', { type: 'button', class: 'rp-opt', text: EN ? en : fr, onclick: () => { text.value = EN ? en : fr; text.focus(); } })));
@@ -1426,12 +1438,12 @@ function statusModal(p, st) {
     save.disabled = true;
     try {
       const r = await api('/api/status', { text: text.value, music });
-      me.status = r.status; profCache.delete(me.username); closeModal(); openProfile(me.username); toast(r.status ? 'Statut publié pour 24 h' : 'Statut retiré');
+      me.status = r.status; profCache.delete(me.username); closeModal(); then ? then() : openProfile(me.username); toast(r.status ? 'Statut publié pour 24 h' : 'Statut retiré');
     } catch (ex) { toast(ex.message); save.disabled = false; }
   };
   openModal(h('h3', { text: 'Ton statut' }), h('p', { class: 'm-text', text: 'Un mot, une humeur, une chanson. Il disparaît au bout de 24 h.' }),
     field('Texte', text), presets, chosen, field('Ajouter une chanson', q), res,
-    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
+    h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); then ? then() : openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
 }
 let savedCache = null;
 function tabsWithSaved(grid, posts, p) {
@@ -3119,7 +3131,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-7';
+const VERSION = '2026.12.21-8';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');

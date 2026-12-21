@@ -1,5 +1,5 @@
 /* Clik — service worker : l'application s'ouvre tout de suite, même avec un réseau lent */
-const VERSION = '2026.12.21-7';
+const VERSION = '2026.12.21-8';
 const CACHE = 'clik-shell-' + VERSION;
 const SHELL = ['/', '/app.css', '/app.js', '/i18n-en.js', '/studio.js', '/favicon.png', '/logo-dark-192.png', '/icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); });
