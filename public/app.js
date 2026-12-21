@@ -77,6 +77,7 @@ const ICONS = {
   logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
   user: '<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7"/>',
   chart: '<path d="M5 20V10M12 20V4M19 20v-7"/>',
   eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
@@ -1588,6 +1589,35 @@ function groupRow(g) {
     g.unread && !g.muted ? h('span', { class: 'badge', text: g.unread > 99 ? '99+' : g.unread }) : null);
 }
 function newGroupModal() {
+  if (!matchMedia('(max-width:820px)').matches) return newGroupModalDesk();
+  const picked = new Map();
+  let base = [...convos.values()].filter(c => c.user && !c.group).map(c => c.user);
+  const seen = new Set(); base = base.filter(u => !seen.has(u.id) && seen.add(u.id));
+  const name = h('input', { class: 'ng-in', maxlength: 40, placeholder: EN ? 'Group name' : 'Nom du groupe', autocomplete: 'off' });
+  const q = h('input', { class: 'ng-in', placeholder: EN ? 'Search' : 'Chercher', autocomplete: 'off', enterkeyhint: 'search' });
+  const chips = h('span', { class: 'ng-chips' });
+  const list = h('div', { class: 'ng-list' });
+  const title = h('div', { class: 'ng-title', text: EN ? 'Suggested' : 'Suggestions' });
+  const go = h('button', { class: 'ng-go', text: EN ? 'Create' : 'Créer', disabled: true });
+  const refresh = () => { go.disabled = !(name.value.trim() && picked.size); go.textContent = (EN ? 'Create' : 'Créer') + (picked.size ? ' · ' + picked.size : ''); };
+  const paintChips = () => chips.replaceChildren(...[...picked.values()].map(u => h('button', { class: 'ng-chip', onclick: () => toggle(u) }, u.name.split(' ')[0], ' ✕')));
+  let shown = base;
+  const paint = () => list.replaceChildren(...shown.map(u => h('button', { class: 'ng-row' + (picked.has(u.id) ? ' on' : ''), onclick: () => toggle(u) },
+    avatar(u, 46), h('div', { class: 'ng-who' }, h('b', { text: u.name }), h('span', { text: u.username })), h('i', { class: 'ng-check' }, picked.has(u.id) ? ic('check', 16) : ''))));
+  const toggle = u => { picked.has(u.id) ? picked.delete(u.id) : picked.set(u.id, u); paintChips(); paint(); refresh(); };
+  let t;
+  q.oninput = () => { clearTimeout(t); t = setTimeout(async () => { const v = q.value.trim(); title.textContent = v ? (EN ? 'Results' : 'Résultats') : (EN ? 'Suggested' : 'Suggestions'); if (!v) { shown = base; return paint(); } try { shown = (await api('/api/users?q=' + encodeURIComponent(v))).users || []; paint(); } catch {} }, 250); };
+  name.oninput = refresh;
+  const pg = openPage(EN ? 'New group' : 'Nouveau groupe', { right: go });
+  pg.body.classList.add('ng-body');
+  pg.body.append(h('label', { class: 'ng-line' }, h('span', { text: EN ? 'Name:' : 'Nom :' }), name), h('label', { class: 'ng-line' }, h('span', { text: EN ? 'To:' : 'À :' }), chips, q), title, list);
+  paint(); refresh();
+  go.onclick = async () => {
+    go.disabled = true;
+    try { const r = await api('/api/groups', { name: name.value.trim(), members: [...picked.keys()] }); pg.close(); await loadGroups(); openGroup(r.id); } catch (ex) { toast(ex.message); refresh(); }
+  };
+}
+function newGroupModalDesk() {
   const name = h('input', { maxlength: 40, placeholder: EN ? 'Group name' : 'Nom du groupe' });
   const picked = new Map();
   const chips = h('div', { class: 'g-chips' });
@@ -3027,7 +3057,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-4';
+const VERSION = '2026.12.21-5';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
