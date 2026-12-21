@@ -229,8 +229,18 @@ const TEXTS = {
   forgot: ['Mot de passe oublié', 'Écris ton pseudo ou ton e-mail, on t’envoie un code.', 'Envoyer le code'],
   reset:  ['Nouveau mot de passe', 'Entre le code reçu par e-mail et choisis un nouveau mot de passe.', 'Changer le mot de passe']
 };
+function swapAnim(from, to) {
+  const dir = (to === 'signup' || (to === 'forgot' || to === 'reset') && from !== 'signup') ? 'swap-r' : 'swap-l';
+  const form = $('auth-form'), box = form.closest('.auth-box') || form.parentElement;
+  [form, box].forEach(e => e.classList.remove('swap-r', 'swap-l'));
+  [...form.children].forEach((el, i) => el.style.setProperty('--i', i));
+  box.querySelector('.auth-title')?.style.setProperty('--i', 0); box.querySelector('.auth-sub')?.style.setProperty('--i', 1);
+  void form.offsetWidth;
+  [form, box].forEach(e => e.classList.add(dir));
+  clearTimeout(swapAnim.t); swapAnim.t = setTimeout(() => [form, box].forEach(e => e.classList.remove('swap-r', 'swap-l')), 1000);
+}
 function setMode(m) {
-  mode = m;
+  const prevMode = mode; mode = m;
   const t = TEXTS[m], sign = m === 'signup', forgot = m === 'forgot', reset = m === 'reset', log = m === 'login';
   $('auth-title').textContent = t[0]; $('auth-sub').textContent = t[1];
   $('auth-tabs').dataset.mode = m === 'signup' ? 'signup' : 'login';
@@ -252,6 +262,7 @@ function setMode(m) {
   $('auth-submit').firstElementChild.textContent = t[2];
   $('auth-error').hidden = true; $('auth-info').hidden = true;
   document.querySelectorAll('.auth-form input').forEach(i => i.removeAttribute('aria-invalid'));
+  if (prevMode !== m && !$('auth').hidden) swapAnim(prevMode, m);
   (sign ? $('in-name') : reset ? $('in-code') : $('in-username')).focus();
 }
 document.querySelectorAll('#auth-tabs button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -3013,7 +3024,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-1';
+const VERSION = '2026.12.21-2';
 (function () {
   const vv = window.visualViewport; if (!vv) return;
   const fit = () => {
