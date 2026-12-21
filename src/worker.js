@@ -275,20 +275,9 @@ async function smtpSend(env, to, subject, text) {
   finally { try { sock.close(); } catch {} }
 }
 async function sendMail(env, to, subject, text) {
-  if (env.SMTP_USER && env.SMTP_PASS) { const r = await smtpSend(env, to, subject, text); if (r.ok) return r; if (!env.RESEND_API_KEY) return { ...r, smtp: true }; }
-  if (!env.RESEND_API_KEY) return { ok: false, missing: true };
-  const html = `<div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;font-size:16px;color:#111;max-width:420px"><p>${text.replace(/\n/g, '<br>')}</p></div>`;
-  try {
-    const r = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: 'Bearer ' + env.RESEND_API_KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: env.MAIL_FROM || 'Clik <onboarding@resend.dev>', to: [to], subject, text, html })
-    });
-    if (r.ok) return { ok: true };
-    const d = await r.json().catch(() => ({}));
-    console.error('resend', r.status, JSON.stringify(d));
-    return { ok: false, status: r.status, reason: String(d.message || '').slice(0, 200) };
-  } catch { return { ok: false }; }
+  if (!env.SMTP_USER || !env.SMTP_PASS) return { ok: false, missing: true };
+  const r = await smtpSend(env, to, subject, text);
+  return r.ok ? r : { ...r, smtp: true };
 }
 // crée un code à 6 chiffres (1 par minute max), l'envoie, renvoie { error } ou { ok }
 async function issueCode(env, user, email, purpose, lang) {
@@ -310,9 +299,8 @@ async function issueCode(env, user, email, purpose, lang) {
   if (!m.ok) {
     await env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose).run();   // échec d'envoi : pas d'attente, on peut réessayer tout de suite
     if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
-    const msg = m.smtp ? 'Le serveur e-mail (SMTP) a refusé l’envoi. Vérifie SMTP_USER et SMTP_PASS (mot de passe d’application Gmail).' : m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).'
-      : m.status === 401 || m.status === 403 && /api key/i.test(m.reason || '') ? 'La clé Resend est refusée. Vérifie la clé dans Cloudflare.'
-      : /only send testing emails|verify a domain|own email/i.test(m.reason || '') ? 'Resend n’envoie qu’à l’adresse de son propriétaire tant qu’aucun domaine n’est vérifié. Utilise l’e-mail de ton compte Resend, ou vérifie un domaine.'
+    const msg = m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (SMTP_USER et SMTP_PASS manquants dans Cloudflare).'
+      : /535|auth|credentials|username|password/i.test(m.reason || '') ? 'Gmail a refusé la connexion. Vérifie SMTP_USER (ton adresse Gmail) et SMTP_PASS (mot de passe d’application, 16 lettres sans espaces).'
       : 'Impossible d’envoyer l’e-mail pour le moment.' + (m.reason ? ' (' + m.reason + ')' : '');
     return { error: msg, status: 503 };
   }

@@ -195,7 +195,7 @@
     "Année de naissance (ex. 2008)": "Year of birth (e.g. 2008)",
     "J’ai moins de 16 ans et mon parent ou tuteur est d’accord pour que j’utilise Clik.": "I’m under 16 and my parent or guardian agrees that I use Clik.",
     "Doucement ! Tu fais ça trop vite. Réessaie dans un instant.": "Easy! You’re going too fast. Try again in a moment.",
-    "L’envoi d’e-mails n’est pas encore activé sur Clik (clé RESEND_API_KEY manquante).": "Email sending isn’t enabled on Clik yet (RESEND_API_KEY is missing).",
+    "L’envoi d’e-mails n’est pas encore activé sur Clik (SMTP_USER et SMTP_PASS manquants dans Cloudflare).": "Email sending isn’t enabled on Clik yet (SMTP_USER and SMTP_PASS are missing in Cloudflare).",
     "La clé Resend est refusée. Vérifie la clé dans Cloudflare.": "The Resend key was refused. Check the key in Cloudflare.",
     "Inscription refusée.": "Sign-up refused.",
     "Trop d’inscriptions depuis ce réseau. Réessaie plus tard.": "Too many sign-ups from this network. Try again later.",
