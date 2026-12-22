@@ -452,7 +452,6 @@ function connect() {
     for (const c of convos.values()) if (c.last?.id === id) { c.last = { ...c.last, deleted: 1, body: '' }; }
     if (tab === 'messages') renderList();
   });
-  socket.on('instant:new', () => loadInstants());
   socket.on('msg:opened', ({ id }) => {
     for (const [pid, list] of threads) { const m = list.find(x => x.id === id); if (!m) continue; m.body = JSON.stringify({ once: 2 }); if (chatId === pid) renderThread(true); }
   });
@@ -1903,7 +1902,8 @@ const bumpAct = () => setActBadge(actCount + 1);
   // téléphone : simple « + » noir à droite de la ligne « Discussions »
   const lab = $('side-label'), row = h('div', { class: 'side-label-row' });
   lab.parentNode.insertBefore(row, lab);
-  { const fab = h('button', { id: 'inst-fab', type: 'button', 'aria-label': EN ? 'Instants' : 'Instantanés', onclick: openInstants }); document.body.append(fab); paintFab(); loadInstants(); }
+  const INSTANTS_ON = false; // mets true pour réactiver les Instants
+  if (INSTANTS_ON) { const fab = h('button', { id: 'inst-fab', type: 'button', 'aria-label': EN ? 'Instants' : 'Instantanés', onclick: openInstants }); document.body.append(fab); paintFab(); loadInstants(); }
   row.append(lab, h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
 })();
 function actText(it) {
@@ -3162,7 +3162,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-1';
+const VERSION = '2026.12.23-2';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
