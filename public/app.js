@@ -452,6 +452,7 @@ function connect() {
     for (const c of convos.values()) if (c.last?.id === id) { c.last = { ...c.last, deleted: 1, body: '' }; }
     if (tab === 'messages') renderList();
   });
+  socket.on('instant:new', () => loadInstants());
   socket.on('msg:opened', ({ id }) => {
     for (const [pid, list] of threads) { const m = list.find(x => x.id === id); if (!m) continue; m.body = JSON.stringify({ once: 2 }); if (chatId === pid) renderThread(true); }
   });
@@ -516,17 +517,6 @@ async function loadConvos(pre) {
   mutedSet = new Set(muted || []);
   convos.clear();
   conversations.forEach(c => convos.set(c.user.id, c));
-  loadNotes();
-}
-// Notes : le statut (mot, humeur, chanson) de tes amis qui te suivent en retour, au-dessus de tes discussions
-async function loadNotes() {
-  const box = $('notes'); if (!box) return;
-  if (!matchMedia('(max-width:820px)').matches) { box.hidden = true; return; }
-  let list = []; try { list = (await api('/api/notes?_=' + Date.now())).notes || []; } catch {}
-  const bub = (st, mine) => h('div', { class: 'nt-bub' + (st ? '' : ' empty') + (mine ? ' mine' : '') }, st ? [st.text ? h('span', { text: st.text }) : null, st.music ? h('small', { text: '♪ ' + st.music.title }) : null] : h('span', { text: EN ? 'Share a thought…' : 'Écris une note…' }));
-  const item = (u, st, label, on, mine) => h('button', { class: 'nt-item', type: 'button', onclick: on }, bub(st, mine), avatar(u, 62, false), h('span', { class: 'nt-name', text: label }));
-  box.replaceChildren(item(me, me.status, EN ? 'Your note' : 'Ta note', () => statusModal(me, me.status, loadNotes), true), ...list.map(x => item(x.user, x.note, x.user.name.split(' ')[0], () => openChat(x.user.id))));
-  box.hidden = false;
 }
 
 const sortedConvos = () => [...convos.values()].sort((a, b) => (pinnedChat(b.user.id) - pinnedChat(a.user.id)) || ((b.last?.id || 0) - (a.last?.id || 0)));
@@ -1445,6 +1435,71 @@ function statusModal(p, st, then) {
     field('Texte', text), presets, chosen, field('Ajouter une chanson', q), res,
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); then ? then() : openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
 }
+// ===== Instantanés (comme Instagram Instants) : photo sans retouche, vue une seule fois par tes mutuels ou amis proches =====
+let instUnseen = [];
+async function loadInstants() {
+  const fab = $('inst-fab'); if (!fab) return;
+  try { const r = await api('/api/instants?_=' + Date.now()); instUnseen = r.items || []; instMine = r.mine || []; } catch { return; }
+  paintFab();
+}
+let instMine = [];
+function paintFab() {
+  const fab = $('inst-fab'); if (!fab) return;
+  const n = instUnseen.length;
+  fab.classList.toggle('has', n > 0);
+  const first = instUnseen[0]?.user;
+  fab.replaceChildren(h('span', { class: 'if-stack' }, h('i'), h('i'), h('i', {}, first ? avatar(first, 38, false) : ic('camera', 20))), ...(n ? [h('b', { class: 'if-n', text: n > 9 ? '9+' : String(n) })] : []));
+}
+function openInstants() {
+  const pg = openPage(EN ? 'Instants' : 'Instantanés', {});
+  pg.body.classList.add('in-body');
+  const cap = h('input', { class: 'in-cap', maxlength: 100, placeholder: EN ? 'Add a caption…' : 'Ajoute une légende…' });
+  const prev = h('div', { class: 'in-shot' });
+  let blob = null, aud = 'mutuals';
+  const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
+  const audBtns = ['mutuals', 'close'].map(a => h('button', { type: 'button', class: 'in-aud' + (a === aud ? ' on' : ''), onclick: () => { aud = a; audBtns.forEach(b => b.classList.toggle('on', b.dataset.a === a)); } }, a === 'mutuals' ? (EN ? 'Mutuals' : 'Mutuels') : (EN ? 'Close friends' : 'Amis proches')));
+  audBtns.forEach((b, i) => b.dataset.a = ['mutuals', 'close'][i]);
+  const share = h('button', { class: 'in-share', type: 'button', disabled: true, 'aria-label': 'Envoyer' }, ic('send', 26));
+  const snap = h('button', { class: 'in-snap', type: 'button', onclick: () => file.click() }, h('span'));
+  const paintShot = () => { prev.replaceChildren(blob ? h('img', { src: URL.createObjectURL(blob), alt: '' }) : h('div', { class: 'in-empty' }, ic('camera', 40), h('p', { text: EN ? 'Tap the button to take a photo. No edits: what you shoot is what they see.' : 'Touche le bouton pour prendre une photo. Pas de retouche : ils verront ce que tu prends.' }))); share.disabled = !blob; };
+  file.onchange = async () => { const f = file.files[0]; file.value = ''; if (!f) return; try { blob = (await prepareImage(f)).blob; paintShot(); } catch { toast(EN ? 'Unreadable photo.' : 'Photo illisible.'); } };
+  share.onclick = async () => {
+    if (!blob) return; share.disabled = true;
+    try {
+      const { id: media } = await uploadMedia(blob);
+      const r = await api('/api/instants', { media, caption: cap.value, audience: aud });
+      blob = null; cap.value = ''; paintShot(); toast(EN ? 'Sent ✓' : 'Envoyé ✓');
+      const undo = h('button', { class: 'in-undo', text: EN ? 'Undo' : 'Annuler l’envoi', onclick: async () => { try { await api('/api/instants/undo', { id: r.id }); undo.remove(); toast(EN ? 'Removed' : 'Supprimé'); loadInstants(); } catch (ex) { toast(ex.message); } } });
+      pg.body.querySelector('.in-cam').append(undo); setTimeout(() => undo.remove(), 8000);
+      loadInstants();
+    } catch (ex) { toast(ex.message); share.disabled = false; }
+  };
+  const recv = h('div', { class: 'in-recv' });
+  const paintRecv = () => {
+    recv.replaceChildren(h('div', { class: 'ng-title', text: instUnseen.length ? (EN ? 'To see' : 'À voir') : (EN ? 'Nothing new' : 'Rien de nouveau') }),
+      h('div', { class: 'in-row' }, ...instUnseen.map(it => h('button', { class: 'in-who', type: 'button', onclick: () => { pg.close(); viewInstants(instUnseen.indexOf(it)); } }, avatar(it.user, 62, true), h('span', { text: it.user.name.split(' ')[0] })))));
+  };
+  pg.body.append(h('div', { class: 'in-cam' }, cap, prev, h('div', { class: 'in-bar' }, h('div', { class: 'in-auds' }, ...audBtns), snap, share)), recv, file);
+  paintShot(); paintRecv();
+  loadInstants().then(paintRecv);
+}
+async function viewInstants(start) {
+  const list = instUnseen.slice(start >= 0 ? start : 0); if (!list.length) return;
+  const ov = h('div', { class: 'in-view' }); document.body.append(ov);
+  let i = 0;
+  const close = () => { ov.remove(); loadInstants(); };
+  const show = async () => {
+    if (i >= list.length) return close();
+    const it = list[i];
+    let d; try { d = await api('/api/instants/view', { id: it.id }); } catch (ex) { toast(ex.message); i++; return show(); }
+    const emojis = ['❤️', '😂', '😮', '🔥'].map(e => h('button', { type: 'button', onclick: ev => { ev.stopPropagation(); socket.emit('msg:send', { to: it.user.id, kind: 'text', body: '↩ ' + (EN ? 'Instant' : 'Instantané') + ' · ' + e }, () => {}); toast(EN ? 'Sent' : 'Envoyé'); } }, e));
+    ov.replaceChildren(h('div', { class: 'iv-top' }, avatar(it.user, 36, false), h('b', { text: it.user.name }), h('small', { text: fmtShort(d.created) }), h('span', { class: 'grow' }), h('button', { type: 'button', class: 'iv-x', 'aria-label': 'Fermer', onclick: ev => { ev.stopPropagation(); close(); } }, ic('close', 24))),
+      h('img', { src: mu(d.media), alt: '' }), ...(d.caption ? [h('p', { class: 'iv-cap', text: d.caption })] : []),
+      h('div', { class: 'iv-react' }, ...emojis), h('div', { class: 'iv-hint', text: (EN ? 'Tap for next · ' : 'Touche pour la suite · ') + (i + 1) + '/' + list.length }));
+    ov.onclick = () => { i++; show(); };
+  };
+  show();
+}
 let savedCache = null;
 function tabsWithSaved(grid, posts, p) {
   const t1 = h('button', { class: 'on', 'aria-label': 'Publications' }, ic('grid', 22)), t2 = h('button', { 'aria-label': EN ? 'Saved' : 'Enregistrés' }, ic('bookmark', 22));
@@ -1635,32 +1690,6 @@ function groupRow(g) {
       h('div', { class: 'row-top' }, h('span', { class: 'row-name' }, g.name), g.last ? h('span', { class: 'row-time', text: fmtShort(g.last.created) }) : null),
       h('div', { class: 'row-sub' + (g.unread ? ' strong' : ''), text: groupPreview(g) })),
     g.unread && !g.muted ? h('span', { class: 'badge', text: g.unread > 99 ? '99+' : g.unread }) : null);
-}
-// « Instantané » : prends une photo, choisis les amis, elle ne peut être vue qu'une fois
-function instantFlow() {
-  const inp = h('input', { type: 'file', accept: 'image/*', capture: 'environment', hidden: true });
-  document.body.append(inp);
-  inp.onchange = async () => {
-    const f = inp.files[0]; inp.remove(); if (!f) return;
-    let p; try { p = await prepareImage(f); } catch { return toast(EN ? 'Unreadable photo.' : 'Photo illisible.'); }
-    const picked = new Set(), url = URL.createObjectURL(p.blob);
-    const go = h('button', { class: 'ng-go', text: EN ? 'Send' : 'Envoyer', disabled: true });
-    const list = h('div', { class: 'ng-list' });
-    const users = [...convos.values()].map(c => c.user).filter(Boolean);
-    const paint = () => { list.replaceChildren(...users.map(u => h('button', { class: 'ng-row' + (picked.has(u.id) ? ' on' : ''), onclick: () => { picked.has(u.id) ? picked.delete(u.id) : picked.add(u.id); paint(); } }, avatar(u, 46), h('div', { class: 'ng-who' }, h('b', { text: u.name }), h('span', { text: u.username })), h('i', { class: 'ng-check' }, picked.has(u.id) ? ic('check', 16) : '')))); go.disabled = !picked.size; };
-    const pg = openPage(EN ? 'Instant photo' : 'Photo instantanée', { right: go, onClose: () => URL.revokeObjectURL(url) });
-    pg.body.classList.add('ng-body');
-    pg.body.append(h('div', { class: 'in-prev' }, h('img', { src: url, alt: '' }), h('p', { text: EN ? 'They can open it once, then it disappears.' : 'Ils pourront l’ouvrir une seule fois, puis elle disparaît.' })), h('div', { class: 'ng-title', text: EN ? 'Send to' : 'Envoyer à' }), list);
-    paint();
-    go.onclick = async () => {
-      go.disabled = true; const ids = [...picked]; let bad = 0;
-      for (const to of ids) {
-        try { const { id } = await uploadMedia(p.blob); await new Promise(res => socket.emit('msg:send', { to, kind: 'image', once: true, body: JSON.stringify({ id, w: p.w, h: p.h }) }, r => { if (r?.error) bad++; res(); })); } catch { bad++; }
-      }
-      pg.close(); toast(bad ? (EN ? 'Some could not be sent.' : 'Certains envois ont échoué.') : (EN ? 'Instant sent ✓' : 'Instantané envoyé ✓'));
-    };
-  };
-  inp.click();
 }
 function newGroupModal() {
   if (!matchMedia('(max-width:820px)').matches) return newGroupModalDesk();
@@ -1873,7 +1902,9 @@ const bumpAct = () => setActBadge(actCount + 1);
   document.querySelector('#side .side-head').append(gb, btn);
   // téléphone : simple « + » noir à droite de la ligne « Discussions »
   const lab = $('side-label'), row = h('div', { class: 'side-label-row' });
-  lab.parentNode.insertBefore(row, lab); row.append(lab, h('button', { id: 'instant-btn', 'aria-label': EN ? 'Instant photo' : 'Photo instantanée', title: EN ? 'Instant photo (view once)' : 'Photo instantanée (vue une fois)', onclick: instantFlow }, ic('camera', 24)), h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
+  lab.parentNode.insertBefore(row, lab);
+  { const fab = h('button', { id: 'inst-fab', type: 'button', 'aria-label': EN ? 'Instants' : 'Instantanés', onclick: openInstants }); document.body.append(fab); paintFab(); loadInstants(); }
+  row.append(lab, h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
 })();
 function actText(it) {
   switch (it.kind) {
@@ -3131,7 +3162,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.21-8';
+const VERSION = '2026.12.23-1';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');

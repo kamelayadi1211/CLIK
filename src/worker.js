@@ -687,6 +687,49 @@ async function api(req, env, url) {
   }
 
   /* ----- statut du moment (texte + chanson, 24 h) ----- */
+  if (path.startsWith('/api/instants')) {
+    const IH = 24 * 3600e3;
+    // sender -> viewers: qui peut voir un instantané de `col`
+    const ELIGIBLE = `((i.audience = 'close' AND EXISTS (SELECT 1 FROM close_friends c WHERE c.owner = i.user_id AND c.friend = ?1))
+      OR (i.audience = 'mutuals' AND EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower = ?1 AND f1.followee = i.user_id AND f1.pending = 0) AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower = i.user_id AND f2.followee = ?1 AND f2.pending = 0)))`;
+    // nettoyage : instantanés expirés (24 h)
+    const old = await db.prepare('SELECT id, media, user_id FROM instants WHERE created < ? LIMIT 20').bind(now() - IH).all();
+    for (const o of old.results) { try { await hub(env).deleteMedia(o.media, o.user_id); } catch {} await db.batch([db.prepare('DELETE FROM instants WHERE id = ?').bind(o.id), db.prepare('DELETE FROM instant_views WHERE instant_id = ?').bind(o.id)]); }
+    if (path === '/api/instants' && req.method === 'GET') {
+      const { results } = await db.prepare(`SELECT i.id, i.user_id, i.created, u.username, u.name, u.avatar, u.verified, u.vstyle FROM instants i JOIN users u ON u.id = i.user_id
+        WHERE i.user_id != ?1 AND ${ELIGIBLE} AND NOT EXISTS (SELECT 1 FROM instant_views v WHERE v.instant_id = i.id AND v.viewer = ?1)
+        AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = ?1 AND b.blocked = i.user_id) OR (b.blocker = i.user_id AND b.blocked = ?1)) ORDER BY i.created ASC LIMIT 60`).bind(me.id).all();
+      const mine = await db.prepare('SELECT i.id, i.caption, i.audience, i.created, (SELECT COUNT(*) FROM instant_views v WHERE v.instant_id = i.id) AS views FROM instants i WHERE i.user_id = ? ORDER BY i.created DESC LIMIT 20').bind(me.id).all();
+      return json({ items: results.map(r => ({ id: r.id, created: r.created, user: publicUser({ id: r.user_id, username: r.username, name: r.name, avatar: r.avatar, verified: r.verified, vstyle: r.vstyle }) })), mine: mine.results });
+    }
+    if (path === '/api/instants' && req.method === 'POST') {
+      const info = typeof body.media === 'string' ? await hub(env).mediaInfo(body.media) : null;
+      if (!info || info.owner !== me.id || !info.mime.startsWith('image/')) return err('Ajoute d’abord une photo.');
+      if (rate('inst:' + me.id, 30, 3600e3)) return err('Trop d’instantanés, réessaie plus tard.', 429);
+      const audience = body.audience === 'close' ? 'close' : 'mutuals';
+      const caption = String(body.caption || '').trim().slice(0, 100);
+      const r = await db.prepare('INSERT INTO instants(user_id, media, caption, audience, created) VALUES (?,?,?,?,?) RETURNING id').bind(me.id, body.media, caption, audience, now()).first();
+      const { results: who } = await db.prepare(`SELECT DISTINCT u.id FROM users u JOIN instants i ON i.id = ${Number(r.id)} WHERE u.id != i.user_id AND ${ELIGIBLE.replace(/\?1/g, 'u.id')}`).all().catch(() => ({ results: [] }));
+      for (const w of who.slice(0, 100)) { try { await hub(env).notify(w.id, 'instant:new', { id: r.id, from: me.id }); } catch {} }
+      return json({ id: r.id });
+    }
+    if (path === '/api/instants/view' && req.method === 'POST') {
+      const i = await db.prepare(`SELECT i.* FROM instants i WHERE i.id = ?2 AND i.user_id != ?1 AND ${ELIGIBLE}`).bind(me.id, Number(body.id)).first();
+      if (!i) return err('Instantané introuvable ou expiré.', 404);
+      const ins = await db.prepare('INSERT OR IGNORE INTO instant_views(instant_id, viewer, viewed_at) VALUES (?,?,?)').bind(i.id, me.id, now()).run();
+      if (!ins.meta.changes) return err('Tu as déjà vu cet instantané.', 410);
+      return json({ media: i.media, caption: i.caption, created: i.created });
+    }
+    if (path === '/api/instants/undo' && req.method === 'POST') {
+      const i = await db.prepare('SELECT * FROM instants WHERE id = ? AND user_id = ?').bind(Number(body.id), me.id).first();
+      if (!i) return err('Introuvable.', 404);
+      const v = await db.prepare('SELECT COUNT(*) AS n FROM instant_views WHERE instant_id = ?').bind(i.id).first();
+      if (v.n) return err('Déjà ouvert par quelqu’un, impossible d’annuler.', 400);
+      try { await hub(env).deleteMedia(i.media, me.id); } catch {}
+      await db.prepare('DELETE FROM instants WHERE id = ?').bind(i.id).run();
+      return json({ ok: true });
+    }
+  }
   if (path === '/api/notes' && req.method === 'GET') {
     const { results } = await db.prepare(`SELECT id, username, name, bio, avatar, verified, vstyle, link, status_text, status_music, status_at FROM users u
       WHERE u.id != ?2 AND u.status_at > ?1 AND (COALESCE(u.status_text, '') != '' OR u.status_music IS NOT NULL)
