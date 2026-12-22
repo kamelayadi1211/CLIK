@@ -3093,7 +3093,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   const ORDER = ['messages', 'discover', 'reels', 'me'];
   const blocked = el => el.closest('input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
   const overlayOpen = () => !!document.querySelector('.pg, .studio, .cm-sheet') || ['story', 'pview', 'call', 'incoming', 'lightbox', 'modal'].some(i => $(i) && !$(i).hidden);
-  let g = null;
+  let g = null, noanimT = 0, peekAt = 0;
   const root = document.getElementById('app');
   const pageEl = t => document.querySelector((t === 'messages' || t === 'discover') ? '.side' : '.main');
   function startPeek(dir) {                                       // copie figée de la page actuelle + vraie page voisine à côté
@@ -3104,6 +3104,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     clone.querySelectorAll('video,audio,iframe').forEach(n => n.remove());
     clone.querySelectorAll('[id]').forEach(n => n.removeAttribute('id')); clone.removeAttribute('id');
     wrap.append(clone); document.body.append(wrap);
+    clearTimeout(noanimT); peekAt = Date.now();
     app().classList.add('noanim');
     setTab(to);
     const el = pageEl(to); el.style.transition = 'none'; el.style.willChange = 'transform';
@@ -3115,7 +3116,18 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     if (!$('pane-chat').hidden) return $('back');
     return document.querySelector('#pane-profile .icon-btn.back');
   };
+  const sweep = () => {                                           // sécurité : rien ne doit rester coincé après un glissement
+    const w = document.querySelector('.peek-app');
+    if (w && !g && Date.now() - peekAt > 700) {
+      w.remove(); clearTimeout(noanimT); app().classList.remove('noanim');
+      document.querySelectorAll('.side,.main').forEach(n => { n.style.transition = ''; n.style.transform = ''; n.style.willChange = ''; });
+    }
+    document.querySelectorAll('.swipe-cam').forEach(n => { if (!g) n.remove(); });
+  };
+  setInterval(sweep, 400);
   root.addEventListener('touchstart', e => {
+    sweep();
+    if (e.touches.length > 1 && g) { root.dispatchEvent(new Event('touchcancel')); return; }
     if (isDesktop() || e.touches.length !== 1 || overlayOpen() || blocked(e.target) || document.querySelector('.peek-app')) { g = null; return; }
     const t = e.touches[0];
     g = { x: t.clientX, y: t.clientY, dx: 0, mode: '', el: null, t: Date.now() };
@@ -3182,7 +3194,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
         if (!ok) setTab(pk.from);                                   // retour : on remet la page d'origine
         pk.el.style.transition = ''; pk.el.style.transform = ''; pk.el.style.willChange = '';
         pk.wrap.remove();
-        setTimeout(() => app().classList.remove('noanim'), 80);
+        clearTimeout(noanimT); noanimT = setTimeout(() => app().classList.remove('noanim'), 80);
       }, 330);
       return;
     }
@@ -3198,10 +3210,10 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     setTimeout(reset, 320);
   };
   root.addEventListener('touchend', end, { passive: true });
-  root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
+  root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-4';
+const VERSION = '2026.12.23-5';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
