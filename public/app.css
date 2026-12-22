@@ -1726,3 +1726,7 @@ html.kb .gal-sheet{display:none}
 #ptr i{width:18px;height:18px;border-radius:50%;border:3px solid var(--blue,#1f4bff);border-top-color:transparent}
 #ptr.spin i{animation:ptrspin .7s linear infinite!important}
 @keyframes ptrspin{to{transform:rotate(360deg)}}
+/* V43 : longues pastilles (ex. « Refusé : à changer… ») ne doivent pas écraser le texte */
+.s-row > span:last-child:has(.pill){flex:0 1 42%;min-width:0;text-align:right}
+.s-row .pill{display:inline-block;max-width:100%;white-space:normal;text-align:center;line-height:1.25;padding:4px 10px}
+.s-row .grow{min-width:0;flex:1 1 55%}

@@ -2104,9 +2104,9 @@ function switchBtn(on, onToggle, label) {
 function qualitySeg() {
   const cur = quality();
   const seg = h('div', { class: 'seg' }, [['max', 'Maximale'], ['normal', 'Normale']].map(([v, l]) =>
-    h('button', { 'aria-pressed': String(cur === v), text: l, onclick: () => {
+    h('button', { type: 'button', 'data-v': v, 'aria-pressed': String(cur === v), text: l, onclick: () => {
       try { localStorage.setItem('clik-quality', v); } catch {}
-      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === l)));
+      seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
     } })));
   return seg;
 }
@@ -3201,7 +3201,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-3';
+const VERSION = '2026.12.23-4';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
