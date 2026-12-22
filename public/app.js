@@ -1499,6 +1499,45 @@ async function viewInstants(start) {
   };
   show();
 }
+
+// ===== Tirer vers le bas pour actualiser (téléphone) =====
+(function pullToRefresh() {
+  let y0 = 0, x0 = 0, el = null, on = false, dy = 0, busy = false;
+  const ind = h('div', { id: 'ptr' }, h('i'));
+  document.body.append(ind);
+  const scroller = t => { for (let n = t; n && n !== document.body; n = n.parentElement) { const o = getComputedStyle(n).overflowY; if ((o === 'auto' || o === 'scroll') && n.scrollHeight > n.clientHeight + 1) return n; } return null; };
+  const action = () => {
+    const v = app().dataset.view;
+    if (tab === 'messages' && v === 'list') return Promise.all([loadConvos(), loadGroups(), loadStories(true)]);
+    if (tab === 'reels') return loadReels(true);
+    if (tab === 'me' || (tab === 'discover' && v === 'detail')) return tab === 'me' ? openProfile(me.username, null) : null;
+    if (tab === 'discover') return renderDiscover($('search')?.value || '');
+    return null;
+  };
+  document.addEventListener('touchstart', e => {
+    if (busy || e.touches.length !== 1 || window.innerWidth > 820) return;
+    const t = e.target;
+    if (t.closest('.modal, .pg, .in-view, .viewer, input, textarea, .cm-list, #chat, .msgs, video')) return;
+    if (app().hidden) return;
+    el = scroller(t); if (el && el.scrollTop > 0) return;
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; on = true; dy = 0;
+  }, { passive: true });
+  document.addEventListener('touchmove', e => {
+    if (!on) return;
+    const d = e.touches[0].clientY - y0;
+    if (Math.abs(e.touches[0].clientX - x0) > d || d <= 0 || (el && el.scrollTop > 0)) { if (d <= 0) { on = false; ind.style.transform = ''; } return; }
+    dy = Math.min(d * .5, 90);
+    ind.style.opacity = Math.min(dy / 60, 1); ind.style.transform = 'translate(-50%,' + dy + 'px) rotate(' + dy * 4 + 'deg)';
+  }, { passive: true });
+  document.addEventListener('touchend', async () => {
+    if (!on) return; on = false;
+    if (dy < 60) { ind.style.opacity = 0; ind.style.transform = ''; return; }
+    busy = true; ind.classList.add('spin'); ind.style.transform = 'translate(-50%,60px)';
+    try { await Promise.race([action(), new Promise(r => setTimeout(r, 6000))]); } catch {}
+    await new Promise(r => setTimeout(r, 400));
+    ind.classList.remove('spin'); ind.style.opacity = 0; ind.style.transform = ''; busy = false;
+  }, { passive: true });
+})();
 let savedCache = null;
 function tabsWithSaved(grid, posts, p) {
   const t1 = h('button', { class: 'on', 'aria-label': 'Publications' }, ic('grid', 22)), t2 = h('button', { 'aria-label': EN ? 'Saved' : 'Enregistrés' }, ic('bookmark', 22));
@@ -3162,7 +3201,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-2';
+const VERSION = '2026.12.23-3';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
