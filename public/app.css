@@ -1757,3 +1757,6 @@ html.kb .gal-sheet{display:none}
   :root[data-theme="y2k"][data-mode="dark"] .tabbar button[aria-current="true"]{color:var(--ink-2)!important}
   :root[data-theme="y2k"][data-mode="dark"] .tabbar button{color:var(--ink-2)}
 }
+
+/* V46 : QR code stylé */
+.qr-box{width:250px;padding:16px;margin:12px auto;background:#fff;border-radius:26px;border:2px solid var(--ink,#111);box-shadow:5px 5px 0 var(--pink,#ff2e93)}

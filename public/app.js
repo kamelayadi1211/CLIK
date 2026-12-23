@@ -1630,10 +1630,28 @@ function reportModal(kind, id, label) {
   openModal(h('h3', { text: (EN ? 'Report ' : 'Signaler ') + (label || '') }), h('p', { class: 'hint', text: EN ? 'Why are you reporting this? The person will not know.' : 'Pourquoi signales-tu ça ? La personne ne le saura pas.' }), h('div', { class: 'rp-list' }, opts), note,
     h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), send));
 }
+// QR code « Clik » : points ronds, yeux arrondis, dégradé bleu → rose, étoile au centre
+function styledQR(text) {
+  const q = qrcode(0, 'H'); q.addData(text); q.make();
+  const n = q.getModuleCount(), m = 2, S = n + m * 2;
+  const inEye = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
+  const mid = n / 2, hole = 4.6;                                   // trou central pour l'étoile
+  let dots = '';
+  for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+    if (!q.isDark(r, c) || inEye(r, c)) continue;
+    if (Math.abs(r + .5 - mid) < hole && Math.abs(c + .5 - mid) < hole) continue;
+    dots += `<circle cx="${c + m + .5}" cy="${r + m + .5}" r=".47"/>`;
+  }
+  const eye = (x, y) => `<rect x="${x + m + .5}" y="${y + m + .5}" width="6" height="6" rx="1.9" fill="none" stroke="url(#qg)" stroke-width="1"/><rect x="${x + m + 2}" y="${y + m + 2}" width="3" height="3" rx="1.1" fill="url(#qg)"/>`;
+  const cx = S / 2, k = hole * 2 * .9;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${S} ${S}" role="img" aria-label="QR code"><defs><linearGradient id="qg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1f4bff"/><stop offset=".55" stop-color="#7a3cff"/><stop offset="1" stop-color="#ff2e93"/></linearGradient></defs>
+<g fill="url(#qg)">${dots}</g>${eye(0, 0)}${eye(n - 7, 0)}${eye(0, n - 7)}
+<circle cx="${cx}" cy="${cx}" r="${k / 2 + .35}" fill="#fff" stroke="url(#qg)" stroke-width=".35"/><image href="/wm-star.png" x="${cx - k / 2 + .45}" y="${cx - k / 2 + .45}" width="${k - .9}" height="${k - .9}"/></svg>`;
+}
 function qrModal(p) {
   const link = location.origin + '/?u=' + p.username;
   const box = h('div', { class: 'qr-box' });
-  try { const q = qrcode(0, 'M'); q.addData(link); q.make(); box.innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); } catch { box.textContent = link; }
+  try { box.innerHTML = styledQR(link); } catch { box.textContent = link; }
   openModal(h('h3', { text: '@' + p.username }), box, h('p', { class: 'hint', style: 'text-align:center', text: EN ? 'Scan with a phone camera to open this profile.' : 'Scanne avec l’appareil photo d’un téléphone pour ouvrir ce profil.' }),
     h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Copy link' : 'Copier le lien', onclick: async () => { try { await navigator.clipboard.writeText(link); toast(EN ? 'Link copied' : 'Lien copié'); } catch { toast(link); } } }),
       navigator.share ? h('button', { class: 'btn-small primary', text: EN ? 'Share' : 'Partager', onclick: () => navigator.share({ title: 'Clik', url: link }).catch(() => {}) }) : null,
@@ -3273,7 +3291,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-11';
+const VERSION = '2026.12.23-12';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
