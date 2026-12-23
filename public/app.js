@@ -1084,6 +1084,16 @@ $('attach').onclick = () => (GAL() ? openGallery() : $('photo-input').click());
 $('tools-btn').onclick = e => { e.stopPropagation(); const pop = $('tools-pop'); pop.hidden = !pop.hidden; $('tools-btn').setAttribute('aria-expanded', String(!pop.hidden)); $('tools-btn').classList.toggle('on', !pop.hidden); };
 document.addEventListener('click', e => { const pop = $('tools-pop'); if (pop && !pop.hidden && !e.target.closest('#tools-pop, #tools-btn')) { pop.hidden = true; $('tools-btn').classList.remove('on'); } });
 $('tools-pop').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { $('tools-pop').hidden = true; $('tools-btn').classList.remove('on'); }, 0); });
+// maintenir le bouton envoyer = choisir la date et l'heure d'envoi (message programmé)
+(function () {
+  const send = $('send'); let timer = 0, fired = false;
+  const start = e => { if (e.button) return; fired = false; clearTimeout(timer); timer = setTimeout(() => { if (!$('text').value.trim()) return; fired = true; try { navigator.vibrate && navigator.vibrate(15); } catch {} $('sched-btn').onclick(); }, 450); };
+  const stop = () => clearTimeout(timer);
+  send.addEventListener('pointerdown', start); ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => send.addEventListener(t, stop));
+  send.addEventListener('click', e => { if (fired) { e.preventDefault(); e.stopImmediatePropagation(); fired = false; } }, true);
+  send.addEventListener('contextmenu', e => e.preventDefault());
+  send.title = EN ? 'Hold to schedule' : 'Maintiens pour programmer';
+})();
 $('poll-btn').onclick = () => {
   if (!chatId) return;
   const q = h('input', { maxlength: 120, placeholder: EN ? 'Question' : 'Question' });
@@ -3294,7 +3304,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-14';
+const VERSION = '2026.12.23-15';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
