@@ -1081,6 +1081,9 @@ async function openGallery() {
   more();
 }
 $('attach').onclick = () => (GAL() ? openGallery() : $('photo-input').click());
+$('tools-btn').onclick = e => { e.stopPropagation(); const pop = $('tools-pop'); pop.hidden = !pop.hidden; $('tools-btn').setAttribute('aria-expanded', String(!pop.hidden)); $('tools-btn').classList.toggle('on', !pop.hidden); };
+document.addEventListener('click', e => { const pop = $('tools-pop'); if (pop && !pop.hidden && !e.target.closest('#tools-pop, #tools-btn')) { pop.hidden = true; $('tools-btn').classList.remove('on'); } });
+$('tools-pop').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { $('tools-pop').hidden = true; $('tools-btn').classList.remove('on'); }, 0); });
 $('poll-btn').onclick = () => {
   if (!chatId) return;
   const q = h('input', { maxlength: 120, placeholder: EN ? 'Question' : 'Question' });
@@ -3291,7 +3294,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-13';
+const VERSION = '2026.12.23-14';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
