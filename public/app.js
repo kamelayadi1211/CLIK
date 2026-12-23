@@ -376,7 +376,7 @@ function setTab(t) {
   const was = tab; prevTab = was;
   tab = t;
   app().dataset.tab = t;
-  try { document.querySelectorAll('meta[name=theme-color]').forEach(m => { if (!m.dataset.o) m.dataset.o = m.content; m.content = t === 'reels' ? '#000000' : m.dataset.o; }); } catch {}
+  try { requestAnimationFrame(() => window.__syncTheme && window.__syncTheme()); setTimeout(() => window.__syncTheme && window.__syncTheme(), 120); } catch {}
   document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === (t === 'settings' ? 'me' : t))));
   $('search').value = ''; selId = null;
   if (t !== 'messages') $('stories').hidden = true;
@@ -3247,7 +3247,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-7';
+const VERSION = '2026.12.23-8';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
@@ -3270,10 +3270,27 @@ const VERSION = '2026.12.23-7';
     let c = sample(); if (!c) return;
     const modal = document.getElementById('modal');
     if (modal && !modal.hidden) { const k = .55; c = { r: c.r * (1 - k) + 11 * k, g: c.g * (1 - k) + 11 * k, b: c.b * (1 - k) + 15 * k }; }
-    const hex = '#' + [c.r, c.g, c.b].map(v => Math.round(v).toString(16).padStart(2, '0')).join('');
-    if (meta && meta.content !== hex) meta.setAttribute('content', hex);
-    document.documentElement.style.backgroundColor = hex;
+    glide(c);
   };
+  // la couleur du haut glisse en douceur vers la nouvelle (au lieu de sauter)
+  let cur = null, raf = 0, target = null;
+  const hexOf = c => '#' + [c.r, c.g, c.b].map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
+  const paintC = c => { const hex = hexOf(c); if (meta && meta.content !== hex) meta.setAttribute('content', hex); document.documentElement.style.backgroundColor = hex; };
+  const glide = c => {
+    if (target && Math.abs(target.r - c.r) + Math.abs(target.g - c.g) + Math.abs(target.b - c.b) < 3) return;
+    target = { r: c.r, g: c.g, b: c.b };
+    if (!cur) { cur = { ...target }; paintC(cur); return; }
+    cancelAnimationFrame(raf);
+    const from = { ...cur }, t0 = performance.now(), D = 300;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / D), e = 1 - Math.pow(1 - k, 3);
+      cur = { r: from.r + (target.r - from.r) * e, g: from.g + (target.g - from.g) * e, b: from.b + (target.b - from.b) * e };
+      paintC(cur);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  };
+  window.__syncTheme = () => { clearTimeout(t); sync(); };
   const later = () => { clearTimeout(t); t = setTimeout(sync, 90); };
   new MutationObserver(later).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'data-view', 'data-tab', 'data-mode'] });
   new MutationObserver(later).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-mode', 'class'] });
