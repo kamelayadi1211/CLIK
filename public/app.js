@@ -1542,18 +1542,27 @@ async function viewInstants(start) {
 // ===== Barre du bas : une seule pastille qui suit le doigt (et les glissements de page) =====
 (function tabbarSlide() {
   const bar = document.getElementById('tabbar'); if (!bar) return;
-  const pill = h('i', { class: 'tb-pill', 'aria-hidden': 'true' }); bar.prepend(pill);
+  const clone = h('div', { class: 'tb-clone', 'aria-hidden': 'true' });
+  const pill = h('div', { class: 'tb-pill', 'aria-hidden': 'true' }, clone); bar.prepend(pill);
   const btns = () => [...bar.querySelectorAll('button')];
   const lerp = (a, b, k) => a + (b - a) * k;
   let pos = 0, on = false, moved = false;
+  const fillClone = bs => {
+    clone.dataset.n = String(bs.length); clone.dataset.w = String(bar.clientWidth);
+    clone.style.width = bar.clientWidth + 'px'; clone.style.height = bar.clientHeight + 'px';
+    clone.replaceChildren(...bs.map(b => { const d = h('div', { class: 'tb-c' }); d.innerHTML = b.innerHTML; d.style.cssText = `left:${b.offsetLeft}px;top:${b.offsetTop}px;width:${b.offsetWidth}px;height:${b.offsetHeight}px`; return d; }));
+  };
   const place = (p, animate) => {
     const bs = btns(); if (!bs.length || isDesktop()) return;
     pos = Math.max(0, Math.min(bs.length - 1, p));
     const i0 = Math.floor(pos), i1 = Math.min(bs.length - 1, i0 + 1), k = pos - i0, a = bs[i0], c = bs[i1];
-    pill.style.transition = animate ? 'transform .32s cubic-bezier(.16,1,.3,1), width .32s cubic-bezier(.16,1,.3,1)' : 'none';
+    const T = animate ? 'transform .32s cubic-bezier(.16,1,.3,1), width .32s cubic-bezier(.16,1,.3,1)' : 'none';
+    const x = lerp(a.offsetLeft, c.offsetLeft, k), y = a.offsetTop;
+    pill.style.transition = T; clone.style.transition = T;
     pill.style.width = lerp(a.offsetWidth, c.offsetWidth, k) + 'px'; pill.style.height = a.offsetHeight + 'px';
-    pill.style.transform = `translate3d(${lerp(a.offsetLeft, c.offsetLeft, k)}px,${a.offsetTop}px,0)`;
-    const hot = Math.round(pos); bs.forEach((x, i) => x.classList.toggle('tb-hot', i === hot));
+    pill.style.transform = `translate3d(${x}px,${y}px,0)`;
+    clone.style.transform = `translate3d(${-x}px,${-y}px,0)`;      // le contenu blanc reste aligné sur les vrais boutons : il voyage avec la pastille
+    if (clone.dataset.n !== String(bs.length) || clone.dataset.w !== String(bar.clientWidth)) fillClone(bs);
   };
   const current = () => Math.max(0, btns().findIndex(b => b.getAttribute('aria-current') === 'true'));
   const rest = animate => { if (!on) place(current(), animate); };
@@ -3264,7 +3273,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-9';
+const VERSION = '2026.12.23-10';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
