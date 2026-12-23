@@ -3093,7 +3093,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   const ORDER = ['messages', 'discover', 'reels', 'me'];
   const blocked = el => el.closest('input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
   const overlayOpen = () => !!document.querySelector('.pg, .studio, .cm-sheet') || ['story', 'pview', 'call', 'incoming', 'lightbox', 'modal'].some(i => $(i) && !$(i).hidden);
-  let g = null, noanimT = 0, peekAt = 0;
+  let g = null, noanimT = 0, peekAt = 0, lockUntil = 0;
   const root = document.getElementById('app');
   const pageEl = t => document.querySelector((t === 'messages' || t === 'discover') ? '.side' : '.main');
   function startPeek(dir) {                                       // copie figée de la page actuelle + vraie page voisine à côté
@@ -3127,6 +3127,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   setInterval(sweep, 400);
   root.addEventListener('touchstart', e => {
     sweep();
+    if (Date.now() < lockUntil) { g = null; return; }
     if (e.touches.length > 1 && g) { root.dispatchEvent(new Event('touchcancel')); return; }
     if (isDesktop() || e.touches.length !== 1 || overlayOpen() || blocked(e.target) || document.querySelector('.peek-app')) { g = null; return; }
     const t = e.touches[0];
@@ -3154,7 +3155,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
           g.el = pageEl(tab); if (g.el) g.el.style.transition = 'none';
           g.cam = h('div', { class: 'swipe-cam' }, h('i', {}, ic('camera', 34)), h('b', { text: 'Story' }));
           document.body.append(g.cam);
-        } else if (!detail && ORDER[g.cur + dir]) startPeek(dir);      // la page voisine arrive à côté
+        } else if (!detail && ORDER[g.cur + dir]) { g.slide = dir; g.el = pageEl(tab); if (g.el) { g.el.style.transition = 'none'; g.el.style.willChange = 'transform'; } }   // la page suit le doigt, puis la voisine glisse
         else { g.el = detail ? ($('pane-chat').hidden ? $('pane-profile') : $('pane-chat')) : pageEl(tab); if (g.el) g.el.style.transition = 'none'; }
       }
       if (g.peek) {
@@ -3164,8 +3165,9 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
         g.peek.el.style.transform = `translate3d(${d * W + x}px,0,0)`;
         g.peek.wrap.style.setProperty('--sh', String(Math.min(1, Math.abs(x) / W)));
       } else {
-        const edge = !g.cam;
-        const x = edge ? dx * .25 : dx;
+        const edge = !g.cam && !g.slide;
+        let x = edge ? dx * .25 : dx;
+        if (g.slide) x = g.slide > 0 ? Math.min(0, dx) : Math.max(0, dx);
         if (g.el) g.el.style.transform = `translate3d(${x}px,0,0)`;
         if (g.cam) { g.cam.style.opacity = String(Math.min(1, Math.max(0, dx) / 160)); g.cam.firstChild.style.transform = `scale(${.6 + Math.min(.5, Math.max(0, dx) / W)})`; if (g.el) g.el.style.transform = `translate3d(${Math.max(0, dx)}px,0,0)`; }
       }
@@ -3185,6 +3187,21 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     if (mode !== 'tab') return;
     const gg = this_g, W = innerWidth, pk = gg.peek, cam = gg.cam, pg = gg.el;
     const commit = Math.abs(dx) >= 70 || (fast && Math.abs(dx) > 35);
+    if (gg.slide && pg) {
+      const dir = gg.slide, ok = commit && (dir > 0 ? dx < 0 : dx > 0), to = ORDER[gg.cur + dir];
+      if (!ok) { pg.style.transition = 'transform .25s cubic-bezier(.16,1,.3,1)'; pg.style.transform = ''; setTimeout(() => { pg.style.transition = ''; pg.style.willChange = ''; }, 270); return; }
+      lockUntil = Date.now() + 300;
+      pg.style.transition = 'transform .16s cubic-bezier(.4,0,1,1)'; pg.style.transform = `translate3d(${-dir * W}px,0,0)`;
+      setTimeout(() => {
+        pg.style.transition = 'none'; pg.style.willChange = ''; pg.style.transform = '';
+        app().classList.add('noanim'); clearTimeout(noanimT);
+        setTab(to);
+        const el2 = pageEl(to);
+        if (el2 && el2.animate) el2.animate([{ transform: `translate3d(${dir * W * .35}px,0,0)`, opacity: .4 }, { transform: 'none', opacity: 1 }], { duration: 230, easing: 'cubic-bezier(.16,1,.3,1)' });
+        noanimT = setTimeout(() => { app().classList.remove('noanim'); pg.style.transition = ''; }, 260);
+      }, 150);
+      return;
+    }
     if (pk) {
       const ok = commit && (pk.dir > 0 ? dx < 0 : dx > 0), T = 'transform .32s cubic-bezier(.16,1,.3,1)';
       pk.wrap.style.transition = T; pk.el.style.transition = T;
@@ -3213,7 +3230,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-5';
+const VERSION = '2026.12.23-6';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
