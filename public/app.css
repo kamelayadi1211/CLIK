@@ -1760,3 +1760,32 @@ html.kb .gal-sheet{display:none}
 
 /* V46 : QR code stylé */
 .qr-box{width:250px;padding:16px;margin:12px auto;background:#fff;border-radius:26px;border:2px solid var(--ink,#111);box-shadow:5px 5px 0 var(--pink,#ff2e93)}
+
+/* V47 : discussion plus légère et lisible (bulles plates, en-tête clair, boutons simples) */
+:root[data-theme="y2k"] .bubble{border:0;border-radius:19px;box-shadow:none;font-size:16px;line-height:1.35}
+:root[data-theme="y2k"] .bubble.them{background:var(--hover);color:var(--ink);border-bottom-left-radius:6px}
+:root[data-theme="y2k"] .bubble.me{background:var(--blue);color:#fff;border-bottom-right-radius:6px}
+:root[data-theme="y2k"][data-mode="dark"] .bubble.them{background:#1d2748}
+:root[data-theme="y2k"] .msgs{background:var(--surface)}
+:root[data-theme="y2k"] .day,:root[data-theme="y2k"] .meta,:root[data-theme="y2k"] .callmsg time{font-family:var(--f-body);font-size:12px;letter-spacing:0;font-weight:500;color:var(--muted);text-transform:none}
+:root[data-theme="y2k"] .chat-head{border-bottom:1px solid var(--line)}
+:root[data-theme="y2k"] .chat-head .icon-btn:not(.back){background:transparent!important;border:0;box-shadow:none;color:var(--ink);width:42px;height:42px}
+:root[data-theme="y2k"] .chat-head #call-audio,:root[data-theme="y2k"] .chat-head #call-video{background:transparent!important;color:var(--ink)}
+:root[data-theme="y2k"] .chat-head .icon-btn svg{stroke:currentColor}
+:root[data-theme="y2k"] .peer{gap:10px}
+:root[data-theme="y2k"] .peer .av{--s:40px}
+:root[data-theme="y2k"] .peer b{font-family:var(--f-body);font-weight:650;font-size:16px;letter-spacing:0}
+:root[data-theme="y2k"] .peer .mono{font-family:var(--f-body);font-size:12px;letter-spacing:0;text-transform:none;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root[data-theme="y2k"] .composer{background:var(--surface);border-top:1px solid var(--line);gap:6px}
+:root[data-theme="y2k"] .composer .attach{width:36px;height:36px;border:0;background:var(--hover);flex:none}
+:root[data-theme="y2k"] .composer .attach svg{width:19px;height:19px}
+:root[data-theme="y2k"] .composer input#text{border:1px solid var(--line);background:var(--hover);min-width:0;flex:1}
+:root[data-theme="y2k"] .send.mic{background:var(--hover);border:0}
+:root[data-theme="y2k"] .send{border:0;background:var(--blue);color:#fff}
+@media (max-width:820px){
+  :root[data-theme="y2k"] .chat-head{gap:0;padding-left:4px;padding-right:4px}
+  :root[data-theme="y2k"] .chat-head .icon-btn:not(.back){width:36px;height:40px}
+  :root[data-theme="y2k"] .chat-head .icon-btn.back{width:34px}
+  :root[data-theme="y2k"] .peer{padding-left:0;gap:8px}
+  :root[data-theme="y2k"] .peer .av{--s:38px}
+}
