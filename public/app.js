@@ -1517,7 +1517,7 @@ async function viewInstants(start) {
   document.addEventListener('touchstart', e => {
     if (busy || e.touches.length !== 1 || window.innerWidth > 820) return;
     const t = e.target;
-    if (t.closest('.modal, .pg, .in-view, .viewer, input, textarea, .cm-list, #chat, .msgs, video')) return;
+    if (t.closest('.tabbar, .modal, .pg, .in-view, .viewer, input, textarea, .cm-list, #chat, .msgs, video')) return;
     if (app().hidden) return;
     el = scroller(t); if (el && el.scrollTop > 0) return;
     y0 = e.touches[0].clientY; x0 = e.touches[0].clientX; on = true; dy = 0;
@@ -1537,6 +1537,23 @@ async function viewInstants(start) {
     await new Promise(r => setTimeout(r, 400));
     ind.classList.remove('spin'); ind.style.opacity = 0; ind.style.transform = ''; busy = false;
   }, { passive: true });
+})();
+
+// ===== Barre du bas : on peut glisser le doigt dessus pour changer de page =====
+(function tabbarSlide() {
+  const bar = document.getElementById('tabbar'); if (!bar) return;
+  let on = false, hot = null, moved = false;
+  const btnAt = x => { for (const b of bar.querySelectorAll('button')) { const r = b.getBoundingClientRect(); if (x >= r.left && x <= r.right) return b; } return null; };
+  const paint = b => { if (b === hot) return; hot = b; bar.querySelectorAll('button').forEach(k => k.classList.toggle('tb-hot', k === b)); };
+  bar.addEventListener('touchstart', e => { if (e.touches.length !== 1) return; on = true; moved = false; bar.classList.add('dragging'); paint(btnAt(e.touches[0].clientX)); }, { passive: true });
+  bar.addEventListener('touchmove', e => { if (!on) return; moved = true; paint(btnAt(e.touches[0].clientX)); }, { passive: true });
+  const end = commit => {
+    if (!on) return; on = false;
+    const b = hot; hot = null; bar.classList.remove('dragging'); bar.querySelectorAll('button').forEach(k => k.classList.remove('tb-hot'));
+    if (commit && moved && b && b.getAttribute('aria-current') !== 'true') { b.click(); }
+  };
+  bar.addEventListener('touchend', e => { end(true); }, { passive: true });
+  bar.addEventListener('touchcancel', () => end(false), { passive: true });
 })();
 let savedCache = null;
 function tabsWithSaved(grid, posts, p) {
@@ -3091,7 +3108,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
 /* ================= GESTES : glisser entre les pages, caméra des stories, retour ================= */
 (function () {
   const ORDER = ['messages', 'discover', 'reels', 'me'];
-  const blocked = el => el.closest('input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
+  const blocked = el => el.closest('.tabbar,input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
   const overlayOpen = () => !!document.querySelector('.pg, .studio, .cm-sheet') || ['story', 'pview', 'call', 'incoming', 'lightbox', 'modal'].some(i => $(i) && !$(i).hidden);
   let g = null, noanimT = 0, peekAt = 0, lockUntil = 0;
   const root = document.getElementById('app');
@@ -3230,7 +3247,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-6';
+const VERSION = '2026.12.23-7';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');

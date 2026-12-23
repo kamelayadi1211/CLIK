@@ -1730,3 +1730,13 @@ html.kb .gal-sheet{display:none}
 .s-row > span:last-child:has(.pill){flex:0 1 42%;min-width:0;text-align:right}
 .s-row .pill{display:inline-block;max-width:100%;white-space:normal;text-align:center;line-height:1.25;padding:4px 10px}
 .s-row .grow{min-width:0;flex:1 1 55%}
+
+/* V44 : plus de carreaux, plus d'effet blanc : barres plates, de la même couleur que la page */
+:root[data-theme="y2k"] body::before{display:none!important}
+:root[data-theme="y2k"] .side-head,:root[data-theme="y2k"] .chat-head,:root[data-theme="y2k"] .tabbar,:root[data-theme="y2k"] .pg-head{background:var(--surface)!important}
+:root[data-theme="y2k"][data-mode="dark"] .side-head,:root[data-theme="y2k"][data-mode="dark"] .chat-head,:root[data-theme="y2k"][data-mode="dark"] .tabbar,:root[data-theme="y2k"][data-mode="dark"] .pg-head{background:var(--surface)!important}
+@media (max-width:820px){
+  .tabbar.dragging button{transition:none}
+  .tabbar.dragging button[aria-current="true"]:not(.tb-hot){background:transparent!important;color:var(--ink-2)!important}
+  .tabbar button.tb-hot{background:var(--ink)!important;color:#fff!important}
+}
