@@ -1750,3 +1750,10 @@ html.kb .gal-sheet{display:none}
   :root[data-theme] .tabbar button[aria-current="true"] .av{box-shadow:none}
   .app[data-tab="reels"] .tabbar button[aria-current="true"]{color:var(--ink-2)!important}
 }
+/* V45 : en mode sombre aussi, seul le bouton qui glisse est coloré (le vrai bouton ne garde plus de fond) */
+@media (max-width:820px){
+  :root[data-theme="y2k"][data-mode="dark"] .tabbar button[aria-current="true"],
+  :root[data-theme="y2k"][data-mode="dark"] .tabbar button{background:transparent!important;box-shadow:none!important;border-color:transparent!important}
+  :root[data-theme="y2k"][data-mode="dark"] .tabbar button[aria-current="true"]{color:var(--ink-2)!important}
+  :root[data-theme="y2k"][data-mode="dark"] .tabbar button{color:var(--ink-2)}
+}
