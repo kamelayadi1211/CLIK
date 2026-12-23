@@ -1539,20 +1539,37 @@ async function viewInstants(start) {
   }, { passive: true });
 })();
 
-// ===== Barre du bas : on peut glisser le doigt dessus pour changer de page =====
+// ===== Barre du bas : une seule pastille qui suit le doigt (et les glissements de page) =====
 (function tabbarSlide() {
   const bar = document.getElementById('tabbar'); if (!bar) return;
-  let on = false, hot = null, moved = false;
-  const btnAt = x => { for (const b of bar.querySelectorAll('button')) { const r = b.getBoundingClientRect(); if (x >= r.left && x <= r.right) return b; } return null; };
-  const paint = b => { if (b === hot) return; hot = b; bar.querySelectorAll('button').forEach(k => k.classList.toggle('tb-hot', k === b)); };
-  bar.addEventListener('touchstart', e => { if (e.touches.length !== 1) return; on = true; moved = false; bar.classList.add('dragging'); paint(btnAt(e.touches[0].clientX)); }, { passive: true });
-  bar.addEventListener('touchmove', e => { if (!on) return; moved = true; paint(btnAt(e.touches[0].clientX)); }, { passive: true });
-  const end = commit => {
-    if (!on) return; on = false;
-    const b = hot; hot = null; bar.classList.remove('dragging'); bar.querySelectorAll('button').forEach(k => k.classList.remove('tb-hot'));
-    if (commit && moved && b && b.getAttribute('aria-current') !== 'true') { b.click(); }
+  const pill = h('i', { class: 'tb-pill', 'aria-hidden': 'true' }); bar.prepend(pill);
+  const btns = () => [...bar.querySelectorAll('button')];
+  const lerp = (a, b, k) => a + (b - a) * k;
+  let pos = 0, on = false, moved = false;
+  const place = (p, animate) => {
+    const bs = btns(); if (!bs.length || isDesktop()) return;
+    pos = Math.max(0, Math.min(bs.length - 1, p));
+    const i0 = Math.floor(pos), i1 = Math.min(bs.length - 1, i0 + 1), k = pos - i0, a = bs[i0], c = bs[i1];
+    pill.style.transition = animate ? 'transform .32s cubic-bezier(.16,1,.3,1), width .32s cubic-bezier(.16,1,.3,1)' : 'none';
+    pill.style.width = lerp(a.offsetWidth, c.offsetWidth, k) + 'px'; pill.style.height = a.offsetHeight + 'px';
+    pill.style.transform = `translate3d(${lerp(a.offsetLeft, c.offsetLeft, k)}px,${a.offsetTop}px,0)`;
+    const hot = Math.round(pos); bs.forEach((x, i) => x.classList.toggle('tb-hot', i === hot));
   };
-  bar.addEventListener('touchend', e => { end(true); }, { passive: true });
+  const current = () => Math.max(0, btns().findIndex(b => b.getAttribute('aria-current') === 'true'));
+  const rest = animate => { if (!on) place(current(), animate); };
+  window.__tbPlace = place; window.__tbRest = rest;
+  new MutationObserver(() => rest(true)).observe(bar, { subtree: true, attributes: true, attributeFilter: ['aria-current'] });
+  addEventListener('resize', () => rest(false));
+  setTimeout(() => rest(false), 50); setTimeout(() => rest(false), 600);
+  const fromX = x => { const bs = btns(), f = bs[0].getBoundingClientRect(), l = bs[bs.length - 1].getBoundingClientRect(); return (x - (f.left + f.width / 2)) / ((l.left + l.width / 2 - (f.left + f.width / 2)) / (bs.length - 1)); };
+  bar.addEventListener('touchstart', e => { if (e.touches.length !== 1) return; on = true; moved = false; bar.classList.add('dragging'); place(fromX(e.touches[0].clientX), true); }, { passive: true });
+  bar.addEventListener('touchmove', e => { if (!on) return; moved = true; place(fromX(e.touches[0].clientX), false); }, { passive: true });
+  const end = commit => {
+    if (!on) return; on = false; bar.classList.remove('dragging');
+    const i = Math.round(pos), b = btns()[i];
+    if (commit && b && b.getAttribute('aria-current') !== 'true') { place(i, true); b.click(); } else place(commit ? current() : current(), true);
+  };
+  bar.addEventListener('touchend', () => end(true), { passive: true });
   bar.addEventListener('touchcancel', () => end(false), { passive: true });
 })();
 let savedCache = null;
@@ -3184,7 +3201,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
       } else {
         const edge = !g.cam && !g.slide;
         let x = edge ? dx * .25 : dx;
-        if (g.slide) x = g.slide > 0 ? Math.min(0, dx) : Math.max(0, dx);
+        if (g.slide) { x = g.slide > 0 ? Math.min(0, dx) : Math.max(0, dx); window.__tbPlace && window.__tbPlace(g.cur + g.slide * Math.min(1, Math.abs(x) / innerWidth * 1.6), false); }
         if (g.el) g.el.style.transform = `translate3d(${x}px,0,0)`;
         if (g.cam) { g.cam.style.opacity = String(Math.min(1, Math.max(0, dx) / 160)); g.cam.firstChild.style.transform = `scale(${.6 + Math.min(.5, Math.max(0, dx) / W)})`; if (g.el) g.el.style.transform = `translate3d(${Math.max(0, dx)}px,0,0)`; }
       }
@@ -3206,8 +3223,8 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     const commit = Math.abs(dx) >= 70 || (fast && Math.abs(dx) > 35);
     if (gg.slide && pg) {
       const dir = gg.slide, ok = commit && (dir > 0 ? dx < 0 : dx > 0), to = ORDER[gg.cur + dir];
-      if (!ok) { pg.style.transition = 'transform .25s cubic-bezier(.16,1,.3,1)'; pg.style.transform = ''; setTimeout(() => { pg.style.transition = ''; pg.style.willChange = ''; }, 270); return; }
-      lockUntil = Date.now() + 300;
+      if (!ok) { window.__tbPlace && window.__tbPlace(gg.cur, true); pg.style.transition = 'transform .25s cubic-bezier(.16,1,.3,1)'; pg.style.transform = ''; setTimeout(() => { pg.style.transition = ''; pg.style.willChange = ''; }, 270); return; }
+      lockUntil = Date.now() + 300; window.__tbPlace && window.__tbPlace(gg.cur + dir, true);
       pg.style.transition = 'transform .16s cubic-bezier(.4,0,1,1)'; pg.style.transform = `translate3d(${-dir * W}px,0,0)`;
       setTimeout(() => {
         pg.style.transition = 'none'; pg.style.willChange = ''; pg.style.transform = '';
@@ -3247,7 +3264,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.23-8';
+const VERSION = '2026.12.23-9';
 // la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');

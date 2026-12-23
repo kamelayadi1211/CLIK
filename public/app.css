@@ -1735,8 +1735,13 @@ html.kb .gal-sheet{display:none}
 :root[data-theme="y2k"] body::before{display:none!important}
 :root[data-theme="y2k"] .side-head,:root[data-theme="y2k"] .chat-head,:root[data-theme="y2k"] .tabbar,:root[data-theme="y2k"] .pg-head{background:var(--surface)!important}
 :root[data-theme="y2k"][data-mode="dark"] .side-head,:root[data-theme="y2k"][data-mode="dark"] .chat-head,:root[data-theme="y2k"][data-mode="dark"] .tabbar,:root[data-theme="y2k"][data-mode="dark"] .pg-head{background:var(--surface)!important}
+.tb-pill{display:none}
 @media (max-width:820px){
-  .tabbar.dragging button{transition:none}
-  .tabbar.dragging button[aria-current="true"]:not(.tb-hot){background:transparent!important;color:var(--ink-2)!important}
-  .tabbar button.tb-hot{background:var(--ink)!important;color:#fff!important}
+  .tb-pill{display:block;position:absolute;left:0;top:0;border-radius:14px;background:var(--ink);z-index:0;pointer-events:none;will-change:transform}
+  .tabbar button{position:relative;z-index:1}
+  :root[data-theme="y2k"] .tabbar button[aria-current="true"],:root[data-theme] .tabbar button[aria-current="true"]{background:transparent!important}
+  .tabbar button[aria-current="true"]:not(.tb-hot){color:var(--ink-2)!important}
+  .tabbar button.tb-hot{color:#fff!important}
+  .tabbar button.tb-hot .ico::after{display:none}
+  .tabbar button{transition:color .2s}
 }
