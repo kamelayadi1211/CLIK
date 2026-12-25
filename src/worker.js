@@ -48,29 +48,31 @@ async function derive(password, salt, iter) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, key, 256));
 }
 
+async function sha256hex(t) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))); }
 const sessionCache = new Map();   // token -> { user, at } (par instance, 20 s)
 async function userFromRequest(env, req) {
   const token = parseCookies(req).clik_session;
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const r = await env.DB.prepare(`SELECT s.created AS s_created, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended, u.hide_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).bind(token).first();
+  const skey = 'h1:' + await sha256hex(token);                 // en base on ne garde que l'empreinte du jeton (une fuite de la base ne donne pas de sessions)
+  const r = await env.DB.prepare(`SELECT s.created AS s_created, s.token AS s_token, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended, u.hide_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token IN (?1, ?2)`).bind(skey, token).first();
   if (!r || r.suspended) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
-    await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run();
+    await env.DB.prepare('DELETE FROM sessions WHERE token IN (?1, ?2)').bind(skey, token).run();
     return null;
   }
-  const { s_created, ...u } = r;
-  const user = { ...u, token };
+  const { s_created, s_token, ...u } = r;
+  const user = { ...u, token: s_token };
   if (sessionCache.size > 500) sessionCache.clear();
   sessionCache.set(token, { user, at: now() });
   return user;
 }
 async function sessionCookie(env, req, userId) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
-  await env.DB.prepare('INSERT INTO sessions(token, user_id, created) VALUES (?,?,?)').bind(token, userId, now()).run();
+  await env.DB.prepare('INSERT INTO sessions(token, user_id, created) VALUES (?,?,?)').bind('h1:' + await sha256hex(token), userId, now()).run();
   const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
-  return `clik_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;
+  return `clik_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;   // (le cookie garde le vrai jeton, la base seulement son empreinte)
 }
 
 // vrai si l'un des deux a bloqué l'autre
@@ -108,6 +110,17 @@ function rate(key, max, ms) {                       // anti-spam : max actions p
   b.n++; return b.n > max;
 }
 const TOO_FAST = () => err('Doucement ! Tu fais ça trop vite. Réessaie dans un instant.', 429);
+// compteur d'échecs partagé (table rl) : on compte seulement les ratés
+async function failCount(env, key, sec) { const r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first(); return r && now() - r.t < sec * 1000 ? r.n : 0; }
+async function failHit(env, key, sec) {
+  const r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first();
+  if (!r || now() - r.t >= sec * 1000) await env.DB.prepare('INSERT OR REPLACE INTO rl(k, n, t) VALUES (?,?,?)').bind(key, 1, now()).run();
+  else await env.DB.prepare('UPDATE rl SET n = n + 1 WHERE k = ?').bind(key).run();
+}
+const DUMMY_HASH = 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
+// mots de passe trop faciles à deviner (refusés à l'inscription et au changement)
+const WEAK = new Set(['12345678','123456789','1234567890','password','password1','motdepasse','motdepasse1','azertyui','azerty123','qwertyui','qwerty123','11111111','00000000','iloveyou','abcd1234','clik1234','12341234','987654321']);
+const weakPass = (p, username) => WEAK.has(p.toLowerCase()) || p.toLowerCase() === username || /^(.)\1+$/.test(p);
 async function limitDb(env, key, max, sec) {        // limite partagée (base de données) : inscriptions
   const t = now(), r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first();
   if (!r || t - r.t > sec * 1000) { await env.DB.prepare('INSERT OR REPLACE INTO rl(k, n, t) VALUES (?,?,?)').bind(key, 1, t).run(); return false; }
@@ -362,6 +375,8 @@ async function api(req, env, url) {
     if (!USERNAME_RE.test(username)) return err('Pseudo : 3 à 20 caractères, lettres, chiffres, point ou tiret bas.', 400, { field: 'username' });
     if (!name) return err('Ajoute ton nom.', 400, { field: 'name' });
     if (password.length < 8) return err('Mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    if (password.length > 200) return err('Mot de passe trop long.', 400, { field: 'password' });
+    if (weakPass(password, username)) return err('Ce mot de passe est trop facile à deviner. Choisis-en un autre.', 400, { field: 'password' });
     if (!Number.isInteger(year) || year < thisYear - 110 || year > thisYear) return err('Indique ton année de naissance.', 400, { field: 'birth' });
     if (thisYear - year < 13) return err('Clik est réservé aux personnes de 13 ans et plus.', 403, { field: 'birth' });
     if (thisYear - year < 16 && body.parental !== true) return err('Avant 16 ans, un parent ou tuteur doit être d’accord. Coche la case.', 400, { field: 'parental' });
@@ -375,10 +390,14 @@ async function api(req, env, url) {
 
   if (path === '/api/login' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
-    const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
+    const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase().slice(0, 40);
+    // blocage anti-devinette partagé entre tous les serveurs : 10 échecs par pseudo ou 30 par réseau en 15 min
+    if (await failCount(env, 'lf:u:' + username, 900) >= 10 || await failCount(env, 'lf:i:' + ip, 900) >= 30) return err('Trop d’essais ratés. Réessaie dans 15 minutes.', 429);
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-    if (!u || !(await hub(env).verify(String(body.password || ''), u.pass))) return err('Pseudo ou mot de passe incorrect.', 401);
+    const okPass = u ? await hub(env).verify(String(body.password || ''), u.pass) : (await hub(env).verify(String(body.password || ''), DUMMY_HASH), false);   // même durée si le pseudo n'existe pas
+    if (!u || !okPass) { await failHit(env, 'lf:u:' + username, 900); await failHit(env, 'lf:i:' + ip, 900); return err('Pseudo ou mot de passe incorrect.', 401); }
     if (u.suspended) return err('Ce compte est suspendu.', 403);
+    await env.DB.prepare('DELETE FROM rl WHERE k = ?').bind('lf:u:' + username).run();
     return json({ user: publicUser(u) }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
   }
 
@@ -403,7 +422,7 @@ async function api(req, env, url) {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const id = String(body.identifier || '').trim().replace(/^@/, '').toLowerCase();
     const password = String(body.password || '');
-    if (password.length < 8) return err('Mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    if (password.length < 8 || password.length > 200) return err('Mot de passe : entre 8 et 200 caractères.', 400, { field: 'password' });
     const u = await env.DB.prepare('SELECT id FROM users WHERE (username = ?1 OR (email = ?1 AND email_ok = 1)) AND email_ok = 1 LIMIT 1').bind(id).first();
     const ok = u && await checkCode(env, u.id, 'reset', body.code);
     if (!ok) return err('Code incorrect ou expiré.', 400, { field: 'code' });
@@ -421,7 +440,7 @@ async function api(req, env, url) {
   const db = env.DB;
 
   if (path === '/api/logout' && req.method === 'POST') {
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     await db.prepare('DELETE FROM sessions WHERE token = ?').bind(me.token).run();
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
@@ -435,7 +454,7 @@ async function api(req, env, url) {
     const r = await issueCode(env, me, email, 'verify', body.lang === 'en' ? 'en' : 'fr');
     if (r.error) return err(r.error, r.status || 400);
     await db.prepare('UPDATE users SET email = ?, email_ok = 0 WHERE id = ?').bind(email, me.id).run();
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     return json({ ok: true, ...(r.debugCode ? { debugCode: r.debugCode } : {}) });
   }
   if (path === '/api/email/verify' && req.method === 'POST') {
@@ -444,7 +463,7 @@ async function api(req, env, url) {
     if (!row) return err('Code incorrect ou expiré.', 400, { field: 'code' });
     try { await db.prepare('UPDATE users SET email = ?, email_ok = 1 WHERE id = ?').bind(row.email, me.id).run(); }
     catch { return err('Cet e-mail est déjà utilisé par un autre compte.', 409); }
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     return json({ ok: true, email: row.email });
   }
 
@@ -579,7 +598,7 @@ async function api(req, env, url) {
     }
     if (me.avatar && me.avatar !== avatar) await hub(env).deleteMedia(me.avatar, me.id);
     await db.prepare('UPDATE users SET name = ?, bio = ?, avatar = ?, link = ? WHERE id = ?').bind(name, bio, avatar, link, me.id).run();
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     return json({ user: { id: me.id, username: me.username, name, avatar }, bio, link });
   }
 
@@ -615,7 +634,7 @@ async function api(req, env, url) {
     const priv = body.private ? 1 : 0;
     await db.prepare('UPDATE users SET private = ? WHERE id = ?').bind(priv, me.id).run();
     if (!priv) await db.prepare('UPDATE follows SET pending = 0 WHERE followee = ?').bind(me.id).run();
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     return json({ private: !!priv });
   }
   m = path.match(/^\/api\/follows\/(\d+)$/);
@@ -745,9 +764,9 @@ async function api(req, env, url) {
     if (m0 && typeof m0 === 'object' && typeof m0.url === 'string' && /^https:\/\//.test(m0.url) && m0.url.length < 400) {
       music = { title: String(m0.title || '').slice(0, 80), artist: String(m0.artist || '').slice(0, 80), url: m0.url, art: typeof m0.art === 'string' && /^https:\/\//.test(m0.art) && m0.art.length < 400 ? m0.art : '' };
     }
-    if (!text && !music) { await db.prepare('UPDATE users SET status_text = NULL, status_music = NULL, status_at = 0 WHERE id = ?').bind(me.id).run(); sessionCache.delete(me.token); return json({ status: null }); }
+    if (!text && !music) { await db.prepare('UPDATE users SET status_text = NULL, status_music = NULL, status_at = 0 WHERE id = ?').bind(me.id).run(); sessionCache.clear(); return json({ status: null }); }
     await db.prepare('UPDATE users SET status_text = ?, status_music = ?, status_at = ? WHERE id = ?').bind(text, music ? JSON.stringify(music) : null, now(), me.id).run();
-    sessionCache.delete(me.token);
+    sessionCache.clear();
     return json({ status: { text, music, at: now() } });
   }
 
@@ -755,9 +774,11 @@ async function api(req, env, url) {
   if (path === '/api/password/change' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const u = await db.prepare('SELECT pass FROM users WHERE id = ?').bind(me.id).first();
+    if (rate('pwc:' + me.id, 8, 15 * 60e3)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     if (!(await hub(env).verify(String(body.current || ''), u.pass))) return err('Mot de passe actuel incorrect.', 400, { field: 'current' });
     const pw = String(body.password || '');
-    if (pw.length < 8) return err('Nouveau mot de passe : au moins 8 caractères.', 400, { field: 'password' });
+    if (pw.length < 8 || pw.length > 200) return err('Nouveau mot de passe : entre 8 et 200 caractères.', 400, { field: 'password' });
+    if (weakPass(pw, me.username)) return err('Ce mot de passe est trop facile à deviner.', 400, { field: 'password' });
     await db.batch([
       db.prepare('UPDATE users SET pass = ? WHERE id = ?').bind(await hub(env).hash(pw), me.id),
       db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').bind(me.id, me.token)
@@ -1563,7 +1584,24 @@ async function api(req, env, url) {
 }
 
 let wipeChecked = false;
-export default {
+// en-têtes de sécurité ajoutés à chaque réponse du serveur
+const SEC_HEADERS = {
+  'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'cross-origin-opener-policy': 'same-origin',
+  'permissions-policy': 'camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()',
+  'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
+};
+function withSec(res) {
+  const html = (res.headers.get('content-type') || '').includes('text/html');
+  const r = new Response(res.body, res);
+  for (const [k, v] of Object.entries(SEC_HEADERS)) if (!(k === 'content-security-policy' && html) && !r.headers.has(k)) r.headers.set(k, v);
+  return r;
+}
+
+const worker = {
   async scheduled(event, env, ctx) {
     const { results } = await env.DB.prepare('SELECT * FROM scheduled WHERE send_at <= ? ORDER BY send_at LIMIT 50').bind(Date.now()).all();
     for (const row of results) {
@@ -1574,6 +1612,16 @@ export default {
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
+    // protection « requête venue d'un autre site » : les actions (POST, etc.) et le temps réel doivent venir de Clik lui-même
+    const origin = req.headers.get('origin');
+    if (origin && (url.pathname.startsWith('/api/') || url.pathname === '/ws') && (req.method !== 'GET' && req.method !== 'HEAD' || url.pathname === '/ws')) {
+      let ok = false; try { const o = new URL(origin); ok = o.host === url.host || o.host === 'localhost' || o.host === '127.0.0.1'; } catch {}
+      if (!ok) return withSec(err('Requête refusée.', 403));
+    }
+    const res = await worker.handle(req, env, ctx, url);
+    return res.status === 101 ? res : withSec(res);
+  },
+  async handle(req, env, ctx, url) {
     // remise à zéro unique (demandée le 2026-12-08) : vide les photos et vidéos gardées dans le coffre
     if (!wipeChecked) {
       wipeChecked = true;
@@ -1611,6 +1659,7 @@ export default {
     return env.ASSETS.fetch(req);
   },
 };
+export default worker;
 
 /* ---------- temps réel, fichiers, mots de passe ---------- */
 function activityOf(t, d) {
