@@ -1,7 +1,5 @@
 name: Android app (.apk)
 
-# Fabrique l'app Android. Lance-le à la main :
-# onglet Actions > "Android app (.apk)" > Run workflow. Le fichier Clik.apk arrive dans Releases (étiquette "android").
 on:
   workflow_dispatch:
 

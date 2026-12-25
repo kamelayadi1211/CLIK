@@ -1,4 +1,4 @@
--- Profils, abonnements, blocages, publications, réactions
+
 ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN avatar TEXT;
 ALTER TABLE messages ADD COLUMN react TEXT;

@@ -1,5 +1,3 @@
-/* Clik Studio — créer une publication ou une story avec des calques (texte, stickers, mèmes, images/GIF, lieu, citations, musique, filtres).
-   Rien n'est « aplati » : la photo reste en qualité d'origine, et les calques sont rejoués par-dessus pour chaque spectateur. */
 (() => {
 const C = window.Clik;
 const { h, ic, api, toast, avatar, uploadMedia, prepareImage, prepareVideo, renderFrame, layerEl, placeLayer, BGS, ICONSET, imageSize, videoType } = C;
@@ -59,9 +57,7 @@ function open({ kind, onDone }) {
   const onKey = e => { if (e.key === 'Escape' && !root.querySelector('.text-edit')) { if (!sheet.hidden) closeSheet(); else tryClose(); } };
   document.addEventListener('keydown', onKey);
 
-  /* ---------- étape 1 : choisir le fond ---------- */
-  /* ---------- appareil photo intégré (comme Instagram) ---------- */
-  let cam = null;   // { stream, facing, video, rec }
+  let cam = null;
   function stopCam() { if (cam) { try { cam.rec && cam.rec.state === 'recording' && cam.rec.stop(); } catch {} cam.stream && cam.stream.getTracks().forEach(t => t.stop()); cam = null; } root.classList.remove('is-cam'); }
   async function startCam(facing) {
     const tryGet = async c => navigator.mediaDevices.getUserMedia(c);
@@ -92,7 +88,7 @@ function open({ kind, onDone }) {
     };
     try { await run('environment'); } catch { stopCam(); return false; }
     flip.onclick = () => run(cam.facing === 'user' ? 'environment' : 'user').catch(() => toast('Micro ou caméra introuvable.'));
-    // photo (toucher) ou vidéo (maintenir)
+
     let t0 = 0, timer = 0, recording = false, chunks = [], tick = 0;
     const MAX = 30;
     const snap = () => {
@@ -155,7 +151,6 @@ function open({ kind, onDone }) {
     build();
   }
 
-  /* ---------- le cadre d'édition ---------- */
   function build() {
     stopCam();
     stage.replaceChildren();
@@ -195,7 +190,7 @@ function open({ kind, onDone }) {
   }
   function refreshNode(l) {
     const old = nodes.get(l.id), el = addNode(l);
-    old?.replaceWith(el);   // le nouvel élément prend la place de l'ancien
+    old?.replaceWith(el);
     paintSel();
   }
   function select(id) {
@@ -210,7 +205,6 @@ function open({ kind, onDone }) {
     paintSel();
   }
 
-  /* ---------- barre de l'élément choisi ---------- */
   function paintSel() {
     const l = st.sel != null ? byId(st.sel) : null;
     selBar.replaceChildren();
@@ -235,7 +229,6 @@ function open({ kind, onDone }) {
       h('button', { 'aria-label': 'Supprimer', onclick: () => removeLayer(l.id) }, ic('trash', 17)));
   }
 
-  /* ---------- déplacer, pincer, tourner ---------- */
   function wireGestures(wrap) {
     const pts = new Map(); let g = null;
     const start = l => {
@@ -287,7 +280,6 @@ function open({ kind, onDone }) {
     }, { passive: false });
   }
 
-  /* ---------- éditeur de texte ---------- */
   function editText({ layer, type = 'text' }) {
     const meme = (layer ? layer.t : type) === 'meme';
     const cur = layer || { t: meme ? 'meme' : 'text', text: '', color: '#ffffff', style: meme ? '' : 'plain', s: meme ? 9 : 8, x: .5, y: meme ? .14 : .45, r: 0, pos: 'top' };
@@ -308,7 +300,6 @@ function open({ kind, onDone }) {
     ov.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); done(); } });
   }
 
-  /* ---------- panneaux (stickers, mèmes, images, lieu, citations, son, filtres, cadre, fond) ---------- */
   function closeSheet() { stopPreview(); sheet.hidden = true; sheet.replaceChildren(); paintTools(); }
   function openSheet(id, title, body) {
     sheet.replaceChildren(h('header', {}, h('b', { text: title }), h('button', { class: 'btn-small', text: 'OK', onclick: closeSheet })), h('div', { class: 'body' }, body));
@@ -463,7 +454,6 @@ function open({ kind, onDone }) {
       h('button', { 'aria-pressed': String(!sheet.hidden && sheet.dataset.tool === id), onclick: () => { if (!sheet.hidden && sheet.dataset.tool === id) closeSheet(); else panels[id](); } }, h('span', { class: 'i', text: glyph }), label)));
   }
 
-  /* ---------- aperçu des chansons ---------- */
   function togglePreview(url, btn) {
     if (preview && preview.url === url) { stopPreview(); return; }
     stopPreview();
@@ -480,7 +470,6 @@ function open({ kind, onDone }) {
     wrap.append(pill);
   }
 
-  /* ---------- publier ---------- */
   async function publish() {
     if (!hasBase()) return toast('Choisis d’abord une photo, une vidéo ou « Texte seul ».');
     if (st.textOnly && !st.layers.length) return toast('Ajoute du texte ou un sticker.');
@@ -498,7 +487,7 @@ function open({ kind, onDone }) {
         const blob = st.mediaKind === 'video' ? await prepareVideo(st.file, 60, p => setP(p * .3)) : (await prepareImage(st.file)).blob;
         label.textContent = 'Envoi' + (C.quality() === 'max' ? ' en qualité maximale…' : '…');
         media = (await uploadMedia(blob, p => setP(.3 + p * .7))).id; doneJobs++;
-        if (kind !== 'story' && st.mediaKind !== 'video') {          // petite vignette (≈20 Ko) pour que les grilles s'affichent vite
+        if (kind !== 'story' && st.mediaKind !== 'video') {
           try {
             const bmp = await createImageBitmap(blob), k = Math.min(1, 360 / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
             cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k); cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);

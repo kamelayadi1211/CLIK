@@ -1,7 +1,5 @@
 name: PC app (.exe)
 
-# Fabrique l'app Windows. Onglet Actions > "PC app (.exe)" > Run workflow.
-# Le fichier Clik.exe arrive dans Releases (étiquette "pc").
 on:
   workflow_dispatch:
 

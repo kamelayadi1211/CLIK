@@ -2,25 +2,21 @@ name = "clik"
 main = "src/worker.js"
 compatibility_date = "2025-09-01"
 
-# Place le code près de la base de données : beaucoup moins d'allers-retours lents
 [placement]
 mode = "smart"
 
-# Le site (HTML, CSS, logo) est servi directement par Cloudflare
 [assets]
 directory = "./public"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
 run_worker_first = ["/api/*", "/ws"]
 
-# Base de données (comptes, messages)
 [[d1_databases]]
 binding = "DB"
 database_name = "clik"
 database_id = "07757f97-4811-49ec-87ec-869008a16e31"
 migrations_dir = "migrations"
 
-# Temps réel (messages en direct, en ligne, sonnerie des appels)
 [[durable_objects.bindings]]
 name = "HUB"
 class_name = "Hub"
@@ -29,6 +25,5 @@ class_name = "Hub"
 tag = "v1"
 new_sqlite_classes = ["Hub"]
 
-# Messages programmés : vérifie chaque minute
 [triggers]
 crons = ["* * * * *"]

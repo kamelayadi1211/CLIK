@@ -21,7 +21,6 @@
 <body>
 <div class="splash" id="splash" aria-hidden="true"><img class="brand-logo big" src="/logo-dark-192.png" alt=""></div>
 
-<!-- logo réutilisable -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1">
@@ -46,7 +45,6 @@
   </defs>
 </svg>
 
-<!-- ============ CONNEXION / INSCRIPTION ============ -->
 <main id="auth" class="auth" hidden>
   <div class="auth-box">
     <div class="wm-img wm-live" role="img" aria-label="Clik"><img src="/wm-text.png" alt="" width="260"><img class="wm-spin" src="/wm-star.png" alt=""></div>
@@ -98,7 +96,6 @@
   </div>
 </main>
 
-<!-- ============ APPLICATION ============ -->
 <div id="app" class="app" data-tab="messages" data-view="list" hidden>
   <aside class="side" id="side">
     <header class="side-head">
@@ -115,13 +112,13 @@
   </aside>
 
   <main class="main" id="main">
-    <!-- rien d'ouvert -->
+    
     <div class="pane pane-empty" id="pane-empty">
       <img class="brand-logo" src="/logo-dark-192.png" alt="">
       <p id="empty-text">Choisis une discussion pour commencer.</p>
     </div>
 
-    <!-- discussion -->
+    
     <section class="pane pane-chat" id="pane-chat" hidden>
       <header class="chat-head">
         <button class="icon-btn back" id="back" aria-label="Retour"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></svg></button>
@@ -158,13 +155,13 @@
       </div>
     </section>
 
-    <!-- profil -->
+    
     <section class="pane pane-profile" id="pane-profile" hidden></section>
 
-    <!-- reels -->
+    
     <section class="pane pane-reels" id="pane-reels" hidden></section>
 
-    <!-- réglages -->
+    
     <section class="pane pane-settings" id="pane-settings" hidden></section>
   </main>
 
@@ -176,19 +173,16 @@
   </nav>
 </div>
 
-<!-- fenêtre générique -->
 <div class="modal" id="modal" role="dialog" aria-modal="true" hidden>
   <div class="modal-card" id="modal-card"></div>
 </div>
 
-<!-- visionneuse photo -->
 <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Photo" hidden>
   <button class="lb-close icon-btn" id="lb-close" aria-label="Fermer"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
   <img id="lb-img" alt="">
   <div class="lb-cap" id="lb-cap"></div>
 </div>
 
-<!-- story -->
 <div class="story" id="story" role="dialog" aria-modal="true" aria-label="Story" hidden>
   <div class="story-bars" id="story-bars"></div>
   <header class="story-top" id="story-top"></header>
@@ -199,7 +193,6 @@
   <button class="story-nav next" id="story-next" aria-label="Suivant"></button>
 </div>
 
-<!-- visionneuse de publication -->
 <div class="pview" id="pview" role="dialog" aria-modal="true" aria-label="Publication" hidden>
   <header class="pview-top" id="pview-top"></header>
   <div class="pview-stage" id="pview-stage"></div>
@@ -208,7 +201,6 @@
   <button class="story-nav next" id="pview-next" aria-label="Suivante"></button>
 </div>
 
-<!-- appel entrant -->
 <div class="incoming" id="incoming" role="dialog" aria-modal="true" aria-labelledby="in-name-label" hidden>
   <div class="incoming-card">
     <div class="pulse-av" id="in-av"></div>
@@ -221,7 +213,6 @@
   </div>
 </div>
 
-<!-- en appel -->
 <div class="call" id="call" role="dialog" aria-modal="true" aria-label="Appel en cours" hidden>
   <video id="remote" autoplay playsinline></video>
   <div class="call-audio" id="call-audio-view"><div class="pulse-av" id="call-av"></div></div>

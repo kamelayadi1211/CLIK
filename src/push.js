@@ -1,4 +1,3 @@
-/* Notifications push (Web Push, RFC 8030 / 8291 / 8292) avec WebCrypto, sans dépendance. */
 const enc = new TextEncoder();
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
@@ -9,7 +8,6 @@ async function hkdf(salt, ikm, info, len) {
   return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
 }
 
-// clés VAPID : créées une fois, gardées côté serveur (table kv), jamais envoyées au navigateur (sauf la clé publique)
 export async function vapid(db) {
   const row = await db.prepare("SELECT v FROM kv WHERE k = 'vapid'").first();
   if (row) return JSON.parse(row.v);
@@ -43,7 +41,6 @@ async function jwt(v, aud) {
   return head + '.' + body + '.' + b64u(sig);
 }
 
-// envoie à tous les appareils d'une personne ; supprime les abonnements morts
 export async function pushTo(env, userId, data, urgent) {
   const { results } = await env.DB.prepare('SELECT endpoint, p256dh, auth FROM push_subs WHERE user_id = ?').bind(userId).all();
   if (!results.length) return;

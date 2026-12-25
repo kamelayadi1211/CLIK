@@ -1,4 +1,3 @@
-/* Clik — client */
 (() => {
 const $ = id => document.getElementById(id);
 const PALETTE = ['#2438ff', '#0b0b0f', '#ff3b30', '#14a660', '#ff8a00', '#7a5cff', '#00a3c4', '#d6337a'];
@@ -21,11 +20,9 @@ applyAccent();
 matchMedia('(prefers-color-scheme:dark)').addEventListener?.('change', applyAccent);
 const CHAT_THEMES = EN ? [['', 'None'], ['sunset', 'Sunset'], ['ocean', 'Ocean'], ['mint', 'Mint'], ['grape', 'Grape'], ['night', 'Night'], ['candy', 'Candy'], ['paper', 'Paper']]
   : [['', 'Aucun'], ['sunset', 'Coucher de soleil'], ['ocean', 'Océan'], ['mint', 'Menthe'], ['grape', 'Raisin'], ['night', 'Nuit'], ['candy', 'Bonbon'], ['paper', 'Papier']];
-const prefs = new Map();   // id de la personne -> { theme, pinned }
+const prefs = new Map();
 const pinnedChat = id => !!prefs.get(id)?.pinned;
 
-
-/* ---------- petits outils ---------- */
 const quality = () => { try { return localStorage.getItem('clik-quality') === 'max' ? 'max' : 'normal'; } catch { return 'normal'; } };
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
@@ -106,7 +103,7 @@ function ic(name, size = 20) {
     s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.75');
     s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round'); s.innerHTML = ICONS[name];
   }
-  return s; // contenu fixe, jamais de données utilisateur
+  return s;
 }
 const colorFor = u => { let n = 0; for (const ch of u) n = (n * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[n % PALETTE.length]; };
 const initials = name => name.trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase() || '?';
@@ -145,7 +142,7 @@ function callText(m, mine) {
   if (c.status === 'cancelled') return { text: mine ? `Appel ${kind} annulé` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
   return { text: mine ? `Appel ${kind} sans réponse` : `Appel ${kind} manqué`, missed: !mine, kind: c.kind };
 }
-const gcache = new Map(); // réponses GET gardées 20 s : un 2e clic est instantané
+const gcache = new Map();
 const CACHEABLE = /^\/api\/(suggestions|reels|stories|saves)(\?|$)/;
 async function api(path, body) {
   const get = body === undefined;
@@ -165,7 +162,7 @@ async function rawApi(path, body) {
   if (!res.ok) throw Object.assign(new Error(data.error || 'Erreur réseau.'), data, { status: res.status });
   return data;
 }
-/* on charge en arrière-plan ce que tu vas probablement ouvrir */
+
 function warmUp() {
   const go = () => {
     ['/api/suggestions', '/api/reels', '/api/saves'].forEach(p => api(p).catch(() => {}));
@@ -180,7 +177,7 @@ function warmUp() {
   (window.requestIdleCallback || (f => setTimeout(f, 600)))(go);
 }
 let toastT;
-/* vibrations (Android navigateur : navigator.vibrate ; apps iPhone/Android : plugin Haptics) */
+
 function buzz(kind) {
   try {
     if (store.get('clik-haptic') === 'off') return;
@@ -202,27 +199,25 @@ function toast(msg) {
   clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 3000);
 }
 
-/* ---------- état ---------- */
 let me = null, socket = null;
 let tab = 'messages';
-let chatId = null;          // discussion ouverte
-let profileFrom = null;     // 'chat' si le profil a été ouvert depuis une discussion
-let discoverUser = null;    // profil ouvert dans « Découvrir »
-let selId = null;           // message dont la barre d'actions est ouverte
+let chatId = null;
+let profileFrom = null;
+let discoverUser = null;
+let selId = null;
 const online = new Set();
-const convos = new Map();   // id -> { user, last, unread }
+const convos = new Map();
 let mutedSet = new Set(), streaks = {};
 const VB_SVG = '<svg viewBox="0 0 24 24" width="100%" height="100%"><path d="M12 1.8l2.5 2.1 3.2-.4 1.1 3 2.8 1.7-1 3.1 1 3.1-2.8 1.7-1.1 3-3.2-.4L12 22.2l-2.5-2.1-3.2.4-1.1-3-2.8-1.7 1-3.1-1-3.1 2.8-1.7 1.1-3 3.2.4z" fill="currentColor"/><path d="m8.2 12.2 2.6 2.6 5-5.2" stroke="#fff" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function vb(u) { if (!u || !u.v) return null; const e = h('span', { class: 'vb vb-' + u.v, title: EN ? 'Verified account' : 'Compte vérifié', 'aria-label': EN ? 'Verified' : 'Vérifié' }); e.innerHTML = VB_SVG; return e; }
 function streakEl(id) { const s = streaks[id]; return s ? h('span', { class: 'streak' + (s.risk ? ' risk' : ''), title: (EN ? 'Streak: ' : 'Série : ') + s.n + (EN ? ' days' : ' jours') + (s.risk ? (EN ? ' — write today to keep it!' : ' — écris aujourd’hui pour la garder !') : ''), text: '🔥' + s.n }) : null; }
 async function loadStreaks() { try { streaks = (await api('/api/streaks?tz=' + new Date().getTimezoneOffset())).streaks || {}; renderList(); if (chatId) renderPeerStatus(); } catch {} }
-const threads = new Map();  // id -> [messages]
+const threads = new Map();
 const hasMore = new Map();
-const iBlocked = new Map(); // id -> true si je l'ai bloqué
+const iBlocked = new Map();
 const app = () => $('app');
 
-/* ================= AUTH ================= */
-let mode = 'login';     // login | signup | forgot | reset
+let mode = 'login';
 let resetFor = '';
 const TEXTS = {
   login:  ['Content de te revoir.', 'Connecte-toi pour retrouver tes discussions.', 'Se connecter'],
@@ -303,13 +298,12 @@ $('auth-form').onsubmit = async e => {
     }
   } catch (ex) {
     err.textContent = ex.message; err.hidden = false; $('auth-info').hidden = true;
-    const f = ex.field ? ($('in-' + ex.field)) : null;       // birth, consent, parental, password…
+    const f = ex.field ? ($('in-' + ex.field)) : null;
     if (f) { f.setAttribute('aria-invalid', 'true'); f.focus(); }
     const form = $('auth-form'); form.classList.remove('shake'); void form.offsetWidth; form.classList.add('shake');
   } finally { btn.removeAttribute('aria-busy'); }
 };
 
-/* ================= ENTRÉE ================= */
 const wipeLocal = () => { try { Object.keys(localStorage).filter(k => k === 'clik-boot' || k.startsWith('clik-t') || k === 'clik-stories').forEach(k => localStorage.removeItem(k)); } catch {} };
 let snapT;
 function saveSnap() {
@@ -319,12 +313,12 @@ function saveSnap() {
 async function boot() {
   let snap = null; try { snap = JSON.parse(store.get('clik-boot') || 'null'); } catch {}
   if (snap && snap.user && snap.cv) {
-    // l'app s'ouvre tout de suite avec ce que le téléphone connaît, puis se met à jour
+
     try { await enter(snap.user, snap.cv); } catch {}
     const sp = $('splash'); sp.classList.add('out'); setTimeout(() => sp.remove(), 300);
     const first = await window.__me;
-    if (first === undefined) return;                       // réseau/serveur en panne : on reste connecté avec ce qu'on a
-    if (!first) { wipeLocal(); location.reload(); return; } // 401 : session vraiment expirée
+    if (first === undefined) return;
+    if (!first) { wipeLocal(); location.reload(); return; }
     window.__admin = !!first.admin;
     me = { ...me, ...first.user, bio: first.bio, email: first.email, pendingEmail: first.pendingEmail, private: first.private, status: first.status };
     refreshMeIcon(); setActBadge(first.activity || 0);
@@ -362,7 +356,6 @@ async function enter(user, pre, fresh) {
 function refreshMeIcon() { $('tab-me-ico').replaceChildren(avatar(me, 26, false)); }
 const isDesktop = () => matchMedia('(min-width:821px)').matches;
 
-/* ================= NAVIGATION ================= */
 function showPane(name) {
   ['empty', 'chat', 'profile', 'settings', 'reels'].forEach(n => { $('pane-' + n).hidden = n !== name; });
   if (name !== 'reels') pauseReels();
@@ -403,7 +396,6 @@ function setTab(t) {
   }
 }
 
-/* ================= TEMPS RÉEL ================= */
 function createSocket() {
   const handlers = {}, acks = new Map(), queue = [];
   let ws, seq = 0, retry = 0, pingT;
@@ -510,7 +502,6 @@ function refreshPresence() {
   if (chatId) renderPeerStatus();
 }
 
-/* ================= LISTE DES DISCUSSIONS ================= */
 async function loadConvos(pre) {
   const { conversations, muted } = pre || await api('/api/conversations');
   mutedSet = new Set(muted || []);
@@ -558,7 +549,6 @@ function renderList() {
   updateBadges(); saveSnap();
 }
 
-/* ================= DÉCOUVRIR ================= */
 let searchSeq = 0, searchT;
 async function renderDiscover(q) {
   const list = $('list'), seq = ++searchSeq;
@@ -580,7 +570,6 @@ $('search').addEventListener('input', e => {
   if (tab === 'discover') { clearTimeout(searchT); searchT = setTimeout(() => renderDiscover(e.target.value), 200); }
 });
 
-/* ================= DISCUSSION ================= */
 async function openChat(id, hint) {
   if (tab !== 'messages') { tab = 'messages'; app().dataset.tab = 'messages'; document.querySelectorAll('#tabbar button').forEach(b => b.setAttribute('aria-current', String(b.dataset.tab === 'messages'))); $('side-title').textContent = 'Messages'; $('search').placeholder = 'Chercher une discussion'; $('search').value = ''; }
   chatId = id; selId = null; setReply(null);
@@ -635,7 +624,6 @@ function renderPeerStatus() {
   s.classList.toggle('live', on);
 }
 
-/* messages */
 function voiceBars(seed, n = 28) {
   let x = 0; for (const ch of String(seed)) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
   return Array.from({ length: n }, () => { x = (x * 1664525 + 1013904223) >>> 0; return 5 + (x >>> 24) / 255 * 22; });
@@ -682,7 +670,7 @@ async function unsend(m) {
   try { await api('/api/messages/delete', { id: m.id }); } catch (ex) { toast(ex.message); }
 }
 
-let replyTo = null;   // { id, text, who }
+let replyTo = null;
 function setReply(m) {
   const bar = $('reply-bar');
   if (!m) { replyTo = null; bar.hidden = true; bar.replaceChildren(); return; }
@@ -951,7 +939,6 @@ function notify(user, body) {
   try { new Notification(user?.name || 'Clik', { body, icon: '/icon-192.png' }); } catch {}
 }
 
-/* envoi de texte */
 const text = $('text');
 function syncComposer() {
   const has = !!text.value.trim();
@@ -983,7 +970,6 @@ $('composer').onsubmit = e => {
   socket.emit('msg:send', { to: m.recipient, body, ref: takeRef() }, res => { if (res?.error) dropPending(m, res.error); });
 };
 
-/* indicateur « écrit… » */
 const typingTimers = new Map();
 function showTyping(from) {
   if (chatId !== from) return;
@@ -997,7 +983,6 @@ function showTyping(from) {
   typingTimers.set(from, setTimeout(() => box.querySelector('.typing')?.remove(), 3500));
 }
 
-/* ================= PHOTOS ================= */
 async function processImage(file, { max = 1600, square = 0, q = .85 } = {}) {
   const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
   let sw = bmp.width, sh = bmp.height, sx = 0, sy = 0, w, hh;
@@ -1010,7 +995,7 @@ async function processImage(file, { max = 1600, square = 0, q = .85 } = {}) {
   if (!blob) throw new Error('image');
   return { blob, w, h: hh };
 }
-// qualité maximale : la photo part telle quelle, sans aucune perte. Normale : réduite et allégée.
+
 const IMG_OK = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'];
 async function imageSize(file) { try { const b = await createImageBitmap(file); const r = { w: b.width, h: b.height }; b.close?.(); return r; } catch { return { w: 0, h: 0 }; } }
 async function prepareImage(file, { max = 1600 } = {}) {
@@ -1028,7 +1013,7 @@ function xhrSend(url, body, type, onP) {
     x.send(body);
   });
 }
-// petits fichiers : un seul envoi. Gros fichiers : par blocs de 8 Mo (et on réessaie si le réseau coupe).
+
 async function uploadMedia(blob, onP) {
   const type = (blob.type || '').split(';')[0];
   if (blob.size <= 8e6) return xhrSend('/api/media', blob, type, onP);
@@ -1044,7 +1029,7 @@ async function uploadMedia(blob, onP) {
   }
   return api('/api/media/finish', { id: st.id });
 }
-// Android (app .apk) : grille de photos récentes sous la zone de message, sans ouvrir la galerie
+
 const GAL = () => { try { return window.Capacitor?.getPlatform?.() === 'android' ? window.Capacitor.Plugins?.Gallery : null; } catch { return null; } };
 let galEl = null;
 function closeGallery() { galEl?.remove(); galEl = null; $('attach').classList.remove('on'); }
@@ -1084,7 +1069,7 @@ $('attach').onclick = () => (GAL() ? openGallery() : $('photo-input').click());
 $('tools-btn').onclick = e => { e.stopPropagation(); const pop = $('tools-pop'); pop.hidden = !pop.hidden; $('tools-btn').setAttribute('aria-expanded', String(!pop.hidden)); $('tools-btn').classList.toggle('on', !pop.hidden); };
 document.addEventListener('click', e => { const pop = $('tools-pop'); if (pop && !pop.hidden && !e.target.closest('#tools-pop, #tools-btn')) { pop.hidden = true; $('tools-btn').classList.remove('on'); } });
 $('tools-pop').addEventListener('click', e => { if (e.target.closest('button')) setTimeout(() => { $('tools-pop').hidden = true; $('tools-btn').classList.remove('on'); }, 0); });
-// maintenir le bouton envoyer = choisir la date et l'heure d'envoi (message programmé)
+
 (function () {
   const send = $('send'); let timer = 0, fired = false;
   const start = e => { if (e.button) return; fired = false; clearTimeout(timer); timer = setTimeout(() => { if (!$('text').value.trim()) return; fired = true; try { navigator.vibrate && navigator.vibrate(15); } catch {} $('sched-btn').onclick(); }, 450); };
@@ -1140,8 +1125,6 @@ async function sendPhoto(file) {
   } catch (ex) { dropPending(m, ex.message); }
 }
 
-/* visionneuse */
-/* #hashtags et @mentions cliquables */
 function rich(text) {
   const out = []; let last = 0;
   for (const m of String(text).matchAll(/(^|[^\w])([#@])([\p{L}\p{N}_]{2,30})/gu)) {
@@ -1174,7 +1157,6 @@ function closeLightbox() { $('lightbox').hidden = true; $('lb-img').removeAttrib
 $('lb-close').onclick = closeLightbox;
 $('lightbox').addEventListener('click', e => { if (e.target === $('lightbox')) closeLightbox(); });
 
-/* ================= VOCAUX ================= */
 let rec = null;
 $('mic').onclick = startRec;
 $('rec-cancel').onclick = () => stopRec(false);
@@ -1190,7 +1172,7 @@ async function startRec() {
   const chunks = [];
   mr.ondataavailable = e => e.data.size && chunks.push(e.data);
   rec = { mr, stream, chunks, to: chatId, start: Date.now(), send: false };
-  // petites barres animées selon le volume
+
   const bars = $('rec-bars'); bars.replaceChildren();
   try {
     const a = audio(); const src = a.createMediaStreamSource(stream); const an = a.createAnalyser(); an.fftSize = 256; src.connect(an);
@@ -1232,7 +1214,6 @@ async function finishRec(r) {
   } catch (ex) { dropPending(m, ex.message); }
 }
 
-/* ================= FENÊTRES ================= */
 function openModal(...nodes) {
   $('modal-card').replaceChildren(...nodes);
   $('modal').hidden = false;
@@ -1254,7 +1235,6 @@ function confirmModal(title, msg, label, danger) {
   });
 }
 
-/* ================= E-MAIL DE RÉCUPÉRATION ================= */
 function emailModal(fresh) {
   if (me.email) return;
   const status = h('p', { class: 'form-error', hidden: true });
@@ -1301,7 +1281,6 @@ function emailModal(fresh) {
   openModal(step1);
 }
 
-/* ================= PROFIL ================= */
 const profCache = new Map(), profInflight = new Map();
 let profNow = null;
 function fetchProfile(username) {
@@ -1447,7 +1426,7 @@ function statusModal(p, st, then) {
     field('Texte', text), presets, chosen, field('Ajouter une chanson', q), res,
     h('div', { class: 'modal-actions' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), st ? h('button', { class: 'btn-small', text: 'Retirer', onclick: async () => { try { await api('/api/status', { text: '' }); me.status = null; profCache.delete(me.username); closeModal(); then ? then() : openProfile(me.username); toast('Statut retiré'); } catch (ex) { toast(ex.message); } } }) : null, save));
 }
-// ===== Instantanés (comme Instagram Instants) : photo sans retouche, vue une seule fois par tes mutuels ou amis proches =====
+
 let instUnseen = [];
 async function loadInstants() {
   const fab = $('inst-fab'); if (!fab) return;
@@ -1513,7 +1492,6 @@ async function viewInstants(start) {
   show();
 }
 
-// ===== Tirer vers le bas pour actualiser (téléphone) =====
 (function pullToRefresh() {
   let y0 = 0, x0 = 0, el = null, on = false, dy = 0, busy = false;
   const ind = h('div', { id: 'ptr' }, h('i'));
@@ -1552,7 +1530,6 @@ async function viewInstants(start) {
   }, { passive: true });
 })();
 
-// ===== Barre du bas : une seule pastille qui suit le doigt (et les glissements de page) =====
 (function tabbarSlide() {
   const bar = document.getElementById('tabbar'); if (!bar) return;
   const clone = h('div', { class: 'tb-clone', 'aria-hidden': 'true' });
@@ -1574,7 +1551,7 @@ async function viewInstants(start) {
     pill.style.transition = T; clone.style.transition = T;
     pill.style.width = lerp(a.offsetWidth, c.offsetWidth, k) + 'px'; pill.style.height = a.offsetHeight + 'px';
     pill.style.transform = `translate3d(${x}px,${y}px,0)`;
-    clone.style.transform = `translate3d(${-x}px,${-y}px,0)`;      // le contenu blanc reste aligné sur les vrais boutons : il voyage avec la pastille
+    clone.style.transform = `translate3d(${-x}px,${-y}px,0)`;
     if (clone.dataset.n !== String(bs.length) || clone.dataset.w !== String(bar.clientWidth)) fillClone(bs);
   };
   const current = () => Math.max(0, btns().findIndex(b => b.getAttribute('aria-current') === 'true'));
@@ -1643,12 +1620,12 @@ function reportModal(kind, id, label) {
   openModal(h('h3', { text: (EN ? 'Report ' : 'Signaler ') + (label || '') }), h('p', { class: 'hint', text: EN ? 'Why are you reporting this? The person will not know.' : 'Pourquoi signales-tu ça ? La personne ne le saura pas.' }), h('div', { class: 'rp-list' }, opts), note,
     h('div', { class: 'modal-actions', style: 'margin-top:12px' }, h('button', { class: 'btn-small', text: EN ? 'Cancel' : 'Annuler', onclick: closeModal }), send));
 }
-// QR code « Clik » : points ronds, yeux arrondis, dégradé bleu → rose, étoile au centre
+
 function styledQR(text) {
   const q = qrcode(0, 'H'); q.addData(text); q.make();
   const n = q.getModuleCount(), m = 2, S = n + m * 2;
   const inEye = (r, c) => (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
-  const mid = n / 2, hole = 4.6;                                   // trou central pour l'étoile
+  const mid = n / 2, hole = 4.6;
   let dots = '';
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
     if (!q.isDark(r, c) || inEye(r, c)) continue;
@@ -1690,7 +1667,7 @@ async function showFollows(p, type) {
 }
 function field(label, input) { return h('label', { class: 'field' }, h('span', { text: label }), input); }
 function editProfile(p) {
-  let newAvatar;   // undefined = inchangé, '' = retirer, id = nouvelle photo
+  let newAvatar;
   const holder = h('div', { class: 'ep-av' }, avatar(p, 112, false));
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true });
   const name = h('input', { value: p.name, maxlength: 40, id: 'ed-name', placeholder: 'Ton nom', autocomplete: 'name' });
@@ -1735,7 +1712,7 @@ function editProfile(p) {
     h('div', { class: 's-group' }, sRow({ icon: 'sparkle', color: TILE.purple, title: p.status ? 'Modifier mon statut' : 'Ajouter un statut', sub: p.status ? (p.status.text || p.status.music?.title) : 'Un mot ou une chanson, pendant 24 h', onclick: () => { pg.close(); statusModal(p, p.status); } })),
     err);
 }
-/* ================= NOTIFICATIONS PUSH ================= */
+
 const u8 = b64 => Uint8Array.from(atob(b64.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(b64.length / 4) * 4, '=')), c => c.charCodeAt(0));
 const iosNotInstalled = () => /iphone|ipad|ipod/i.test(navigator.userAgent) && !(navigator.standalone || matchMedia('(display-mode:standalone)').matches);
 async function pushState() {
@@ -1758,7 +1735,7 @@ async function disablePush() {
     if (sub) { await api('/api/push/unsubscribe', { endpoint: sub.endpoint }); await sub.unsubscribe(); }
   } catch {}
 }
-// à chaque ouverture : on relie l'appareil au compte connecté
+
 async function refreshPush() {
   try {
     if (!('serviceWorker' in navigator) || !('PushManager' in window) || Notification.permission !== 'granted') return;
@@ -1767,7 +1744,6 @@ async function refreshPush() {
   } catch {}
 }
 
-/* ================= PAGES PLEIN ÉCRAN ================= */
 function openPage(title, { left, right, onClose } = {}) {
   const body = h('div', { class: 'pg-body' });
   const close = () => { page.classList.add('out'); setTimeout(() => page.remove(), 300); onClose && onClose(); };
@@ -1777,9 +1753,8 @@ function openPage(title, { left, right, onClose } = {}) {
   return { body, close, page };
 }
 
-/* ================= GROUPES ================= */
-const groups = new Map();      // id -> { id, name, role, muted, members, unread, last }
-let gOpen = null;              // { gid, list, group, members, msgs, page }
+const groups = new Map();
+let gOpen = null;
 async function loadGroups() {
   try { const d = await api('/api/groups'); groups.clear(); d.groups.forEach(g => groups.set(g.id, g)); } catch {}
   if (tab === 'messages') renderList(); else updateBadges();
@@ -2000,7 +1975,6 @@ function onGroupMsg(m) {
   if (tab === 'messages') renderList(); else updateBadges();
 }
 
-/* ================= ACTIVITÉ (le cœur) ================= */
 let actCount = 0;
 function setActBadge(n) {
   actCount = Math.max(0, n | 0);
@@ -2012,10 +1986,10 @@ const bumpAct = () => setActBadge(actCount + 1);
   const btn = h('button', { id: 'act-btn', class: 'icon-btn', 'aria-label': 'Activité', onclick: () => openActivity() }, ic('heart', 24), h('span', { class: 'act-badge', hidden: true }));
   const gb = h('button', { id: 'grp-btn', class: 'icon-btn', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('group', 24));
   document.querySelector('#side .side-head').append(gb, btn);
-  // téléphone : simple « + » noir à droite de la ligne « Discussions »
+
   const lab = $('side-label'), row = h('div', { class: 'side-label-row' });
   lab.parentNode.insertBefore(row, lab);
-  const INSTANTS_ON = false; // mets true pour réactiver les Instants
+  const INSTANTS_ON = false;
   if (INSTANTS_ON) { const fab = h('button', { id: 'inst-fab', type: 'button', 'aria-label': EN ? 'Instants' : 'Instantanés', onclick: openInstants }); document.body.append(fab); paintFab(); loadInstants(); }
   row.append(lab, h('button', { id: 'grp-plus', 'aria-label': EN ? 'New group' : 'Nouveau groupe', title: EN ? 'New group' : 'Nouveau groupe', onclick: newGroupModal }, ic('plus', 28)));
 })();
@@ -2055,7 +2029,6 @@ async function openActivity() {
   } catch (ex) { pg.body.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
 }
 
-/* ================= ARCHIVE DES STORIES ================= */
 let storiesBackup = null;
 async function openArchive() {
   const pg = openPage('Archive des stories');
@@ -2081,7 +2054,6 @@ function openArchiveStory(list, i, pg) {
   openStory(0, asc.findIndex(x => x.id === list[i].id));
 }
 
-/* ================= AUTORISATIONS ================= */
 async function askMedia(c) {
   const st = await navigator.mediaDevices.getUserMedia(c);
   st.getTracks().forEach(t => t.stop());
@@ -2119,7 +2091,6 @@ function permissionsPage(first) {
       h('button', { class: 'link-btn center', text: first ? 'Plus tard' : 'Fermer', onclick: finish })));
 }
 
-/* ================= SÉCURITÉ, CONFIDENTIALITÉ ================= */
 function passwordModal() {
   const cur = h('input', { type: 'text', class: 'pw-mask', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false' }), nw = h('input', { type: 'text', class: 'pw-mask', autocomplete: 'off', autocapitalize: 'none', autocorrect: 'off', spellcheck: 'false', placeholder: '8 caractères minimum' });
   const err = h('p', { class: 'form-error', hidden: true }), go = h('button', { class: 'btn-small primary', text: 'Changer' });
@@ -2169,7 +2140,6 @@ async function closeFriendsModal() {
   } catch (ex) { list.replaceChildren(h('p', { class: 'hint-box', text: ex.message })); }
 }
 
-/* ================= RÉGLAGES ================= */
 function switchBtn(on, onToggle, label) {
   const b = h('button', { class: 'switch', role: 'switch', 'aria-pressed': String(on), 'aria-label': label });
   b.onclick = () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', String(v)); onToggle(v); };
@@ -2301,7 +2271,7 @@ async function exportData(fmt = 'json') {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(EN ? 'Your data was downloaded' : 'Tes données sont téléchargées');
   } catch (e) { toast(e.message || 'Erreur'); }
 }
-/* --- bannière de consentement (stockage) --- */
+
 const consent = () => store.get('clik-consent');
 function showConsent(force) {
   if (!force && consent()) return;
@@ -2331,7 +2301,6 @@ async function openProfileThenEdit() {
   try { const { profile } = await api('/api/profile/' + me.username); editProfile(profile); } catch (ex) { toast(ex.message); }
 }
 
-/* ================= SONS ================= */
 let actx;
 function audio() { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); if (actx.state === 'suspended') actx.resume(); return actx; }
 function tone(freqs, dur, vol = .06, when = 0) {
@@ -2349,10 +2318,10 @@ async function checkAnnouncement() {
       h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small primary', text: 'OK', onclick: () => { store.set('clik-ann', String(a.id)); closeModal(); } }))), 1500);
   } catch {}
 }
-// lien de profil (QR code ou partage) : /?u=pseudo
+
 try { const u0 = new URLSearchParams(location.search).get('u'); if (u0 && /^[a-z0-9._]{3,20}$/i.test(u0)) { store.set('clik-pending-u', u0); history.replaceState(null, '', location.pathname); } } catch {}
 function openPendingProfile() { const u = store.get('clik-pending-u'); if (!u) return; store.set('clik-pending-u', ''); setTimeout(() => openProfile(u), 600); }
-/* raccourcis clavier (PC) */
+
 document.addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (tab !== 'messages' && tab !== 'discover') setTab('messages'); $('search').focus(); $('search').select(); return; }
@@ -2381,7 +2350,6 @@ function startRing(incoming) {
 }
 function stopRing() { clearInterval(ringT); ringT = null; }
 
-/* ================= APPELS (WebRTC) ================= */
 let call = null, iceConfig = null;
 async function getIce() {
   if (!iceConfig) { try { iceConfig = await api('/api/config'); } catch { iceConfig = { iceServers: [{ urls: 'stun:stun.cloudflare.com:3478' }] }; } }
@@ -2544,8 +2512,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && call && !$
   v.addEventListener('pointerup', () => { drag = false; });
 })();
 
-/* ================= VIDÉOS (préparation) ================= */
-const VIDEO_LIMIT = 8e6;    // en qualité normale, au-dessus on recompresse
+const VIDEO_LIMIT = 8e6;
 function videoType(f) {
   const t = (f.type || '').split(';')[0];
   if (t.startsWith('video/')) return t;
@@ -2560,12 +2527,12 @@ async function prepareVideo(f, maxSec, onP) {
     if (v.duration > maxSec + 0.5) throw new Error(`Vidéo trop longue (${maxSec} s maximum).`);
     const type = videoType(f);
     const relabel = () => new Blob([f], { type: type === 'video/quicktime' ? 'video/mp4' : type });
-    if (quality() === 'max' && type) {                                   // qualité maximale : la vidéo part telle quelle
+    if (quality() === 'max' && type) {
       if (f.size > 400e6) throw new Error('Vidéo trop lourde (400 Mo maximum).');
       onP(1); return relabel();
     }
     if (f.size <= VIDEO_LIMIT && type) { onP(1); return relabel(); }
-    // trop lourde : on la recompresse en la relisant (durée réelle de la vidéo)
+
     if (!HTMLCanvasElement.prototype.captureStream || !window.MediaRecorder) throw new Error('Vidéo trop lourde. Choisis une vidéo plus courte.');
     return await transcode(url, v.duration, v.videoWidth, v.videoHeight, onP);
   } finally { URL.revokeObjectURL(url); }
@@ -2594,7 +2561,6 @@ async function transcode(url, dur, vw, vh, onP) {
   return blob;
 }
 
-/* fenêtre « publier une photo / vidéo » (stories et reels) */
 function pickMedia(o) {
   let media = null;
   const file = h('input', { type: 'file', accept: o.videoOnly ? 'video/*' : 'image/*,video/*', hidden: true });
@@ -2633,7 +2599,6 @@ function pickMedia(o) {
     h('div', { class: 'modal-actions', style: 'margin-top:14px' }, h('button', { class: 'btn-small', text: 'Annuler', onclick: closeModal }), go));
 }
 
-/* ================= STORIES ================= */
 let stories = [], storiesAt = 0, sv = null;
 try { stories = JSON.parse(store.get('clik-stories') || '[]'); } catch {}
 const seenSet = () => { try { return new Set(JSON.parse(store.get('clik-seen') || '[]')); } catch { return new Set(); } };
@@ -2658,7 +2623,7 @@ function renderStories() {
   stories.forEach((g, i) => { if (g.user.id !== me.id) nodes.push(item(g.user, g.user.name.split(' ')[0], allSeen(g) ? 'seen' : '', () => openStory(i), false)); });
   box.replaceChildren(...nodes);
 }
-/* --- cadre à calques : la même image sert aux stories, aux publications, aux miniatures et au studio --- */
+
 const BGS = [
   'linear-gradient(135deg,#2438ff,#7a5cff)','linear-gradient(135deg,#ff5fa2,#ff8a00)','linear-gradient(160deg,#00c6ff,#2438ff)','linear-gradient(135deg,#0b0b0f,#2a2d3a)',
   'linear-gradient(135deg,#14a660,#b6f500)','linear-gradient(135deg,#ff3b30,#d6337a)','linear-gradient(160deg,#ffe14a,#ff8a00)','linear-gradient(135deg,#7a5cff,#ff5fa2)',
@@ -2711,7 +2676,7 @@ function questionLayer(el, l, o) {
     const g = stories[sv.gi];
     socket.emit('msg:send', { to: g.user.id, body: '❓ ' + l.text + '\n' + v, ref: { k: 'story', id: st.id } }, res => { if (res?.error) toast(res.error); else { toast(EN ? 'Answer sent' : 'Réponse envoyée'); inp.value = ''; inp.disabled = go.disabled = true; } });
   } });
-  inp.onfocus = () => { if (sv && !sv.paused) togglePause(); }; 
+  inp.onfocus = () => { if (sv && !sv.paused) togglePause(); };
   el.append(h('div', { class: 'lq-row' }, inp, go));
 }
 function layerEl(l, o = {}) {
@@ -2719,7 +2684,7 @@ function layerEl(l, o = {}) {
   const el = h('div', { class: `layer l-${String(l.t).replace(/[^a-z]/g, '')}${st ? ' st-' + st : ''}` });
   if (l.id != null) el.dataset.lid = l.id;
   placeLayer(el, l);
-  if (l.t === 'icon') { if (ICONSET[l.name]) el.innerHTML = ICONSET[l.name]; }       // dessins fixes de l'application
+  if (l.t === 'icon') { if (ICONSET[l.name]) el.innerHTML = ICONSET[l.name]; }
   else if (l.t === 'img') el.append(h('img', { src: l.local || mu(l.media), alt: '', draggable: 'false' }));
   else if (l.t === 'poll') pollLayer(el, l, o);
   else if (l.t === 'question') questionLayer(el, l, o);
@@ -2748,7 +2713,6 @@ function ambient(host, bg) {
 }
 function closeOverlays() { if (sv) closeStory(); if (pv) closePost(); }
 
-/* --- musique des stories et des publications --- */
 let curMusic = null;
 function startMusic(m) {
   stopMusic();
@@ -2764,7 +2728,6 @@ function musicChip(m, cls = '') {
     h('span', { class: 't', text: [m.title, m.artist].filter(Boolean).join(' · ') || 'Musique' }));
 }
 
-/* ================= STORIES ================= */
 let studioP;
 function loadStudio() {
   return studioP ||= new Promise((res, rej) => {
@@ -2937,7 +2900,6 @@ async function deleteStory() {
   closeStory(); loadStories(true);
 }
 
-/* ================= VISIONNEUSE DE PUBLICATION ================= */
 let pv = null;
 function openPost(p, list, i) { pv = { p, list, i, paused: false }; $('pview').hidden = false; showPost(); }
 function closePost() { stopMusic(); pv = null; $('pview').hidden = true; $('pview-stage').replaceChildren(); }
@@ -3005,7 +2967,6 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeStory(); else if (e.key === 'ArrowRight') nextStory(); else if (e.key === 'ArrowLeft') prevStory(); else if (e.key === ' ') { e.preventDefault(); togglePause(); }
 });
 
-/* ================= COMMENTAIRES ================= */
 function openComments(kind, id, onCount) {
   const list = h('div', { class: 'cm-list' });
   const input = h('input', { placeholder: 'Ajouter un commentaire…', maxlength: '300', autocomplete: 'off', enterkeyhint: 'send' });
@@ -3026,7 +2987,7 @@ function openComments(kind, id, onCount) {
           list.append(row(comment)); list.scrollTop = list.scrollHeight;
           count(+1);
         } catch (ex) { toast(ex.message); }
-        send.disabled = !input.value.trim(); 
+        send.disabled = !input.value.trim();
       } }, avatar(me, 32, false), input, send)));
   let n = 0;
   const count = d => { n += d; title.textContent = n ? `${n} commentaire${n > 1 ? 's' : ''}` : 'Commentaires'; onCount && onCount(n); };
@@ -3050,7 +3011,6 @@ function openComments(kind, id, onCount) {
   setTimeout(() => { if (!matchMedia('(pointer:coarse)').matches) input.focus(); }, 250);
 }
 
-/* ================= REELS ================= */
 let reels = [], reelsMore = true, reelsLoading = false, reelsReady = false, reelMuted = false;
 let reelPlay = null, reelLoad = null;
 function pauseReels() { document.querySelectorAll('#pane-reels video').forEach(v => v.pause()); }
@@ -3114,7 +3074,7 @@ function reelNode(r) {
   const likeBtn = h('button', { 'aria-label': 'J’aime' });
   const paintLike = () => { likeBtn.className = r.liked ? 'liked' : ''; likeBtn.replaceChildren(ic('heart'), h('span', { text: r.likes || '' })); };
   paintLike();
-  // on change tout de suite à l'écran, puis le serveur confirme (et on revient en arrière en cas d'erreur)
+
   let chain = Promise.resolve();
   const setLike = want => {
     if (r.liked === want) return;
@@ -3162,7 +3122,6 @@ window.Clik = { h, ic, api, toast, avatar, mu, uploadMedia, prepareImage, prepar
 ['gesturestart', 'gesturechange', 'gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
 document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.preventDefault(); }, { passive: false });
 
-/* ================= GESTES : glisser entre les pages, caméra des stories, retour ================= */
 (function () {
   const ORDER = ['messages', 'discover', 'reels', 'me'];
   const blocked = el => el.closest('.tabbar,input,textarea,select,.stories,#stories,.rec-bar,.seg,[data-noswipe],.cm-sheet,.lightbox,.studio,.story,.pview');
@@ -3170,7 +3129,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   let g = null, noanimT = 0, peekAt = 0, lockUntil = 0;
   const root = document.getElementById('app');
   const pageEl = t => document.querySelector((t === 'messages' || t === 'discover') ? '.side' : '.main');
-  function startPeek(dir) {                                       // copie figée de la page actuelle + vraie page voisine à côté
+  function startPeek(dir) {
     const from = tab, to = ORDER[g.cur + dir], curEl = pageEl(from);
     const wrap = document.createElement('div'); wrap.className = 'app peek-app';
     wrap.dataset.tab = app().dataset.tab; wrap.dataset.view = app().dataset.view; wrap.setAttribute('aria-hidden', 'true');
@@ -3190,7 +3149,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
     if (!$('pane-chat').hidden) return $('back');
     return document.querySelector('#pane-profile .icon-btn.back');
   };
-  const sweep = () => {                                           // sécurité : rien ne doit rester coincé après un glissement
+  const sweep = () => {
     const w = document.querySelector('.peek-app');
     if (w && !g && Date.now() - peekAt > 700) {
       w.remove(); clearTimeout(noanimT); app().classList.remove('noanim');
@@ -3225,15 +3184,15 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
       if (!g.init) {
         g.init = true; g.cur = ORDER.indexOf(tab === 'settings' ? 'me' : tab);
         const detail = app().dataset.view === 'detail', dir = dx < 0 ? 1 : -1;
-        if (!detail && g.cur === 0 && dx > 0) {                       // zone caméra derrière la page
+        if (!detail && g.cur === 0 && dx > 0) {
           g.el = pageEl(tab); if (g.el) g.el.style.transition = 'none';
           g.cam = h('div', { class: 'swipe-cam' }, h('i', {}, ic('camera', 34)), h('b', { text: 'Story' }));
           document.body.append(g.cam);
-        } else if (!detail && ORDER[g.cur + dir]) { g.slide = dir; g.el = pageEl(tab); if (g.el) { g.el.style.transition = 'none'; g.el.style.willChange = 'transform'; } }   // la page suit le doigt, puis la voisine glisse
+        } else if (!detail && ORDER[g.cur + dir]) { g.slide = dir; g.el = pageEl(tab); if (g.el) { g.el.style.transition = 'none'; g.el.style.willChange = 'transform'; } }
         else { g.el = detail ? ($('pane-chat').hidden ? $('pane-profile') : $('pane-chat')) : pageEl(tab); if (g.el) g.el.style.transition = 'none'; }
       }
       if (g.peek) {
-        const d = g.peek.dir, x = d > 0 ? Math.min(0, dx) : Math.max(0, dx);   // on ne peut aller que vers la page voisine
+        const d = g.peek.dir, x = d > 0 ? Math.min(0, dx) : Math.max(0, dx);
         g.peek.x = x;
         g.peek.wrap.style.transform = `translate3d(${x}px,0,0)`;
         g.peek.el.style.transform = `translate3d(${d * W + x}px,0,0)`;
@@ -3282,7 +3241,7 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
       pk.wrap.style.transform = `translate3d(${ok ? -pk.dir * W : 0}px,0,0)`;
       pk.el.style.transform = `translate3d(${ok ? 0 : pk.dir * W}px,0,0)`;
       setTimeout(() => {
-        if (!ok) setTab(pk.from);                                   // retour : on remet la page d'origine
+        if (!ok) setTab(pk.from);
         pk.el.style.transition = ''; pk.el.style.transform = ''; pk.el.style.willChange = '';
         pk.wrap.remove();
         clearTimeout(noanimT); noanimT = setTimeout(() => app().classList.remove('noanim'), 80);
@@ -3304,8 +3263,8 @@ document.addEventListener('touchmove', e => { if (e.scale && e.scale !== 1) e.pr
   root.addEventListener('touchcancel', () => { const q = g; g = null; if (!q) return; if (q.el) { q.el.style.transform = ''; q.el.style.transition = ''; } if (q.cam) q.cam.remove(); if (q.peek) { setTab(q.peek.from); q.peek.el.style.transform = ''; q.peek.wrap.remove(); clearTimeout(noanimT); app().classList.remove('noanim'); } }, { passive: true });
 })();
 
-const VERSION = '2026.12.25-1';
-// la bande du haut (heure, batterie) prend la couleur de la barre qui est juste dessous, partout dans l'app
+const VERSION = '2026.12.25-2';
+
 (function () {
   const meta = document.querySelector('meta[name="theme-color"]');
   const parse = c => { const m = /rgba?\(([^)]+)\)/.exec(c || ''); if (!m) return null; const [r, g, b, a = 1] = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return { r, g, b, a }; };
@@ -3329,7 +3288,7 @@ const VERSION = '2026.12.25-1';
     if (modal && !modal.hidden) { const k = .55; c = { r: c.r * (1 - k) + 11 * k, g: c.g * (1 - k) + 11 * k, b: c.b * (1 - k) + 15 * k }; }
     glide(c);
   };
-  // la couleur du haut glisse en douceur vers la nouvelle (au lieu de sauter)
+
   let cur = null, raf = 0, target = null;
   const hexOf = c => '#' + [c.r, c.g, c.b].map(v => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('');
   const paintC = c => { const hex = hexOf(c); if (meta && meta.content !== hex) meta.setAttribute('content', hex); document.documentElement.style.backgroundColor = hex; };
@@ -3370,7 +3329,7 @@ if ('serviceWorker' in navigator) {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
     reg.update().catch(() => {});
   }).catch(() => {}));
-  // une nouvelle version vient d'être installée : on recharge une seule fois
+
   let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) { try { if (sessionStorage.getItem('clik-reloaded') === VERSION) return; sessionStorage.setItem('clik-reloaded', VERSION); } catch {} location.reload(); } had = true; });
 }
@@ -3388,11 +3347,10 @@ async function checkUpdate() {
 }
 setTimeout(() => { loadStudio().catch(() => {}); if (me) prefetchProfile(me.username); }, 4000);
 
-/* molette partout (PC) : si rien sous le curseur ne peut défiler, c'est la page visible qui défile */
 addEventListener('wheel', e => {
   if (e.ctrlKey || e.defaultPrevented || !e.deltaY) return;
   const down = e.deltaY > 0, can = el => { const o = getComputedStyle(el).overflowY; if (o !== 'auto' && o !== 'scroll') return false; return down ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0; };
-  for (let n = e.target; n && n !== document.documentElement; n = n.parentElement) if (n.scrollHeight > n.clientHeight && can(n)) return;   // le navigateur s'en occupe
+  for (let n = e.target; n && n !== document.documentElement; n = n.parentElement) if (n.scrollHeight > n.clientHeight && can(n)) return;
   if (e.target.closest && e.target.closest('.reels-feed,.cam,.story-view')) return;
   const vis = el => el && el.offsetParent !== null && el.scrollHeight > el.clientHeight && can(el);
   const pgs = [...document.querySelectorAll('.pg .pg-body')].reverse(), modal = document.querySelector('.modal-card');

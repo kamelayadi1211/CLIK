@@ -1,7 +1,5 @@
 name: iPhone app (.ipa)
 
-# Fabrique l'app iPhone sur un Mac gratuit de GitHub. Lance-le à la main :
-# onglet Actions > "iPhone app (.ipa)" > Run workflow. Le fichier Clik.ipa est ensuite à télécharger.
 on:
   workflow_dispatch:
 

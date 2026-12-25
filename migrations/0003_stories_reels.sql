@@ -1,4 +1,4 @@
--- Stories (24 h) et reels (vidéos courtes)
+
 CREATE TABLE IF NOT EXISTS stories(
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL,

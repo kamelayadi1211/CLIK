@@ -1,5 +1,3 @@
-// English layer for Clik. Active only when the language is English: it translates the interface text
-// (exact phrases + a few patterns) as it appears on screen. Messages, names and captions are never touched.
 (function () {
   let lang = 'fr';
   try { lang = localStorage.getItem('clik-lang') || ((navigator.language || 'fr').slice(0, 2) === 'en' ? 'en' : 'fr'); } catch {}
@@ -27,7 +25,7 @@
     'Ajoute ton e-mail pour ne jamais perdre l’accès.': 'Add your email so you never lose access.',
     'Ajoute une bio pour te présenter.': 'Add a bio to introduce yourself.', 'Ajoute une légende': 'Add a caption', 'Ajoute une légende (facultatif)': 'Add a caption (optional)',
     'Ajouter un commentaire…': 'Add a comment…', 'Ajouter un statut': 'Add a status', 'Ajouter une chanson': 'Add a song', 'Ajouter une story': 'Add a story',
-    'Annuler la réponse': 'Cancel reply', 'Aperçu': 'Preview', 'Archive des stories': 'Story archive', 
+    'Annuler la réponse': 'Cancel reply', 'Aperçu': 'Preview', 'Archive des stories': 'Story archive',
     'Aucun abonnement pour l’instant.': 'Not following anyone yet.', 'Aucun abonné pour l’instant.': 'No followers yet.',
     'Aucun commentaire. Écris le premier.': 'No comments. Write the first one.', 'Aucun reel pour l’instant. Sois le premier à publier !': 'No reels yet. Be the first to post!',
     'Aucune demande en attente.': 'No pending requests.', 'Aucune discussion avec ce nom.': 'No chat with that name.', 'Aucune discussion pour l’instant.': 'No conversations yet.',
@@ -106,7 +104,7 @@
     'Cette personne ne pourra plus t’écrire, t’appeler ni voir ton profil. Vous ne serez plus abonnés l’un à l’autre. Tu pourras la débloquer dans les réglages.': 'This person won’t be able to message you, call you or see your profile. You will no longer follow each other. You can unblock them in settings.',
     'Adresse e-mail': 'Email address',
         'ton_pseudo': 'your_username', 'toi@mail.com': 'you@mail.com', 'Mise à jour en cours…': 'Updating…', 'Clik est à jour ✓': 'Clik is up to date ✓',
-    // studio
+
     'Abandonner cette création ?': 'Discard this creation?', 'Ajoute du texte ou un sticker.': 'Add some text or a sticker.',
     'Ajoute une autre photo, un autocollant ou un GIF de ton appareil. Un GIF reste animé.': 'Add another photo, a sticker or a GIF from your device. A GIF stays animated.',
     'Ajouter': 'Add', 'Ajouter ma propre musique (mp3, m4a…)': 'Add my own music (mp3, m4a…)', 'Aucun résultat.': 'No results.',
@@ -116,7 +114,7 @@
     'Choisis un fond, puis ajoute des mots, des stickers, des mèmes, des images, un lieu, des gens et de la musique.': 'Choose a background, then add words, stickers, memes, images, a place, people and music.',
     'Citer quelqu’un': 'Mention someone', 'Crée ta publication': 'Create your post', 'En bas': 'Bottom', 'En haut': 'Top', 'Envoi de la musique…': 'Uploading music…', 'Envoi des images…': 'Uploading images…',
     'Images et GIF': 'Images and GIFs', 'Les chansons de la recherche sont des extraits de 30 secondes fournis par Apple Music.': 'Songs from search are 30-second previews provided by Apple Music.',
-    'Légende (facultatif)': 'Caption (optional)', 'Ma musique': 'My music', 'Musique ajoutée': 'Music added', 'Mèmes': 'Memes', 
+    'Légende (facultatif)': 'Caption (optional)', 'Ma musique': 'My music', 'Musique ajoutée': 'Music added', 'Mèmes': 'Memes',
     'Nom du lieu (ex : Lagos, Victoria Island)': 'Place name (e.g. Lagos, Victoria Island)', 'Personne trouvé.': 'Nobody found.', 'Photo de la galerie': 'Photo from gallery', 'Photo ou vidéo de la galerie': 'Photo or video from gallery',
     'Plus grand': 'Bigger', 'Plus petit': 'Smaller', 'Position indisponible sur cet appareil. Tape le nom du lieu.': 'Location unavailable on this device. Type the place name.',
     'Position refusée. Tape le nom du lieu.': 'Location denied. Type the place name.', 'Pour une publication, choisis une photo. Les vidéos vont dans les stories et les reels.': 'For a post, choose a photo. Videos go in stories and reels.',
@@ -129,7 +127,7 @@
     'Écris ici…': 'Write here…', 'Écris une légende…': 'Write a caption…', 'Cadrage': 'Framing', 'Cadre': 'Frame', 'Contour': 'Outline', 'Bulle': 'Bubble', 'Néon': 'Neon', 'Dupliquer': 'Duplicate', 'Envoi': 'Sending',
     'Filtres': 'Filters', 'Fond': 'Background', 'Lieu': 'Place', 'Lieu introuvable. Tape son nom.': 'Place not found. Type its name.', 'Mettre devant': 'Bring to front', 'Nouvelle story': 'New story',
     'Publication impossible.': 'Couldn’t post.', 'Remplir': 'Fill', 'Citer': 'Mention', 'Images': 'Images', 'Format': 'Format', 'Style': 'Style', 'Stickers': 'Stickers',
-    // server messages
+
     'Ajoute ton nom.': 'Add your name.', 'Ajoute une photo ou choisis un fond.': 'Add a photo or choose a background.', 'Ajoute une photo ou une vidéo.': 'Add a photo or a video.',
     'Ajoute une photo, une vidéo ou choisis un fond.': 'Add a photo, a video or choose a background.', 'Ajoute une photo.': 'Add a photo.', 'Ajoute une vidéo.': 'Add a video.',
     'Attends un peu avant de redemander un code.': 'Wait a bit before asking for another code.', 'Ce compte n’a pas d’e-mail confirmé, impossible de récupérer le mot de passe.': 'This account has no confirmed email, so the password can’t be recovered.',

@@ -1,6 +1,3 @@
-// Clik — version Cloudflare
-// Worker : comptes, profils, abonnements, blocages, publications (base D1).
-// Durable Object « Hub » : temps réel, relais des appels, photos et vocaux, calcul des mots de passe.
 import { DurableObject } from 'cloudflare:workers';
 import { pushTo, vapid } from './push.js';
 
@@ -9,10 +6,10 @@ const PBKDF2_ITER = 100000;
 const USERNAME_RE = /^[a-z0-9._]{3,20}$/i;
 const RING_MS = 40000;
 const MEDIA_PER_HOUR = 300;
-const LIMITS = { image: 60e6, audio: 60e6, video: 400e6 }; // pas de quota par personne, seulement une taille max par fichier
-const CHUNK = 1000000;                // chaque fichier est stocké par morceaux de 1 Mo
-const PART = 8 * CHUNK;               // le navigateur envoie les gros fichiers par blocs de 8 Mo
-const STEP = 16 * CHUNK;              // et les relit par blocs de 16 Mo
+const LIMITS = { image: 60e6, audio: 60e6, video: 400e6 };
+const CHUNK = 1000000;
+const PART = 8 * CHUNK;
+const STEP = 16 * CHUNK;
 const STORY_HOURS = 24;
 const limitOfMime = m => LIMITS[m.split('/')[0]] || 0;
 const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'audio/webm', 'audio/mp4', 'audio/ogg', 'audio/mpeg', 'audio/aac', 'audio/x-m4a', 'audio/wav', 'audio/x-wav', 'audio/flac', 'video/mp4', 'video/webm', 'video/quicktime'];
@@ -22,7 +19,6 @@ const REACTIONS = ['❤️', '😂', '😮', '😢', '👍', '🔥'];
 const USER_COLS = 'id, username, name, bio, avatar, verified, vstyle, link';
 const VSTYLES = ['blue', 'gold', 'pink', 'lime', 'rainbow'];
 
-/* ---------- utilitaires ---------- */
 const json = (data, status = 200, headers = {}) =>
   new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 const err = (msg, status = 400, extra = {}) => json({ error: msg, ...extra }, status);
@@ -49,13 +45,13 @@ async function derive(password, salt, iter) {
 }
 
 async function sha256hex(t) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))); }
-const sessionCache = new Map();   // token -> { user, at } (par instance, 20 s)
+const sessionCache = new Map();
 async function userFromRequest(env, req) {
   const token = parseCookies(req).clik_session;
   if (!token) return null;
   const c = sessionCache.get(token);
   if (c && now() - c.at < 20e3) return c.user;
-  const skey = 'h1:' + await sha256hex(token);                 // en base on ne garde que l'empreinte du jeton (une fuite de la base ne donne pas de sessions)
+  const skey = 'h1:' + await sha256hex(token);
   const r = await env.DB.prepare(`SELECT s.created AS s_created, s.token AS s_token, u.id, u.username, u.name, u.bio, u.avatar, u.verified, u.vstyle, u.link, u.email, u.email_ok, u.private, u.status_text, u.status_music, u.status_at, u.is_admin, u.suspended, u.hide_seen FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token IN (?1, ?2)`).bind(skey, token).first();
   if (!r || r.suspended) return null;
   if (now() - r.s_created > SESSION_DAYS * 864e5) {
@@ -72,20 +68,17 @@ async function sessionCookie(env, req, userId) {
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.prepare('INSERT INTO sessions(token, user_id, created) VALUES (?,?,?)').bind('h1:' + await sha256hex(token), userId, now()).run();
   const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
-  return `clik_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;   // (le cookie garde le vrai jeton, la base seulement son empreinte)
+  return `clik_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_DAYS * 86400}${secure}`;
 }
 
-// vrai si l'un des deux a bloqué l'autre
 const isBlocked = async (env, a, b) =>
   !!(await env.DB.prepare('SELECT 1 FROM blocks WHERE (blocker = ?1 AND blocked = ?2) OR (blocker = ?2 AND blocked = ?1)').bind(a, b).first());
 
-// exclut de la liste les gens bloqués dans un sens ou dans l'autre (?2 = moi)
 const CAN_SEE = col => `(${col} = ?2 OR NOT EXISTS (SELECT 1 FROM users pu WHERE pu.id = ${col} AND pu.private = 1) OR EXISTS (SELECT 1 FROM follows pf WHERE pf.follower = ?2 AND pf.followee = ${col} AND pf.pending = 0))`;
 const STATUS_HOURS = 24;
 const statusOf = u => (u.status_at && now() - u.status_at < STATUS_HOURS * 3600e3 && (u.status_text || u.status_music)) ? { text: u.status_text || '', music: u.status_music ? JSON.parse(u.status_music) : null, at: u.status_at } : null;
 const NOT_BLOCKED = col => `NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = ?2 AND b.blocked = ${col}) OR (b.blocker = ${col} AND b.blocked = ?2))`;
 
-// limite simple des essais de connexion (par instance)
 const attempts = new Map();
 function throttled(ip) {
   const a = attempts.get(ip) || { n: 0, t: now() };
@@ -93,7 +86,6 @@ function throttled(ip) {
   a.n++; attempts.set(ip, a);
   return a.n > 20;
 }
-
 
 const maskOnce = m => (m && m.once ? { ...m, body: JSON.stringify({ once: m.opened ? 2 : 1 }) } : m);
 async function groupMembers(env, gid) { return (await env.DB.prepare('SELECT user_id FROM group_members WHERE group_id = ?').bind(gid).all()).results.map(r => r.user_id); }
@@ -104,13 +96,13 @@ async function groupSys(env, gid, text) {
 }
 
 const buckets = new Map();
-function rate(key, max, ms) {                       // anti-spam : max actions par fenêtre de temps (mémoire de l'instance)
+function rate(key, max, ms) {
   const t = now(), b = buckets.get(key);
   if (!b || t - b.t > ms) { if (buckets.size > 5000) buckets.clear(); buckets.set(key, { n: 1, t }); return false; }
   b.n++; return b.n > max;
 }
 const TOO_FAST = () => err('Doucement ! Tu fais ça trop vite. Réessaie dans un instant.', 429);
-// compteur d'échecs partagé (table rl) : on compte seulement les ratés
+
 async function failCount(env, key, sec) { const r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first(); return r && now() - r.t < sec * 1000 ? r.n : 0; }
 async function failHit(env, key, sec) {
   const r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first();
@@ -118,17 +110,16 @@ async function failHit(env, key, sec) {
   else await env.DB.prepare('UPDATE rl SET n = n + 1 WHERE k = ?').bind(key).run();
 }
 const DUMMY_HASH = 'pbkdf2$100000$AAAAAAAAAAAAAAAAAAAAAA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=';
-// mots de passe trop faciles à deviner (refusés à l'inscription et au changement)
+
 const WEAK = new Set(['12345678','123456789','1234567890','password','password1','motdepasse','motdepasse1','azertyui','azerty123','qwertyui','qwerty123','11111111','00000000','iloveyou','abcd1234','clik1234','12341234','987654321']);
 const weakPass = (p, username) => WEAK.has(p.toLowerCase()) || p.toLowerCase() === username || /^(.)\1+$/.test(p);
-async function limitDb(env, key, max, sec) {        // limite partagée (base de données) : inscriptions
+async function limitDb(env, key, max, sec) {
   const t = now(), r = await env.DB.prepare('SELECT n, t FROM rl WHERE k = ?').bind(key).first();
   if (!r || t - r.t > sec * 1000) { await env.DB.prepare('INSERT OR REPLACE INTO rl(k, n, t) VALUES (?,?,?)').bind(key, 1, t).run(); return false; }
   await env.DB.prepare('UPDATE rl SET n = n + 1 WHERE k = ?').bind(key).run();
   return r.n + 1 > max;
 }
 
-/* petit générateur de PDF (texte seulement, polices standard) pour « Télécharger mes données » */
 function pdfFromLines(items) {
   const clean = t => String(t ?? '').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/…/g, '...').replace(/[–—]/g, '-').replace(/œ/g, 'oe').replace(/Œ/g, 'OE').replace(/€/g, 'EUR').replace(/[\r\n\t]+/g, ' ').replace(/[^\x20-\x7E\xA0-\xFF]/g, '');
   const esc = t => t.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
@@ -169,7 +160,6 @@ function pdfFromLines(items) {
 async function logAdmin(env, me, action, target, detail) { try { await env.DB.prepare('INSERT INTO admin_log(admin_id, admin_name, action, target, detail, created) VALUES (?,?,?,?,?,?)').bind(me.id, me.username, action, target || null, detail ? String(detail).slice(0, 200) : null, now()).run(); } catch {} }
 const isAdmin = (env, me) => !!me && (me.is_admin === 1 || String(env.ADMINS || '').toLowerCase().split(',').map(x => x.trim()).includes(me.username));
 
-// envoi d'un fichier par blocs (sans le charger en entier), avec « Range » pour la lecture vidéo/audio
 async function serveMedia(req, env, id) {
   const stub = hub(env);
   const info = await stub.meta(id);
@@ -192,7 +182,7 @@ async function serveMedia(req, env, id) {
     async pull(ctl) {
       if (pos > end) return ctl.close();
       const cur = ahead || grab(pos);
-      ahead = cur.to < end ? grab(cur.to + 1) : null;   // on prépare déjà le bloc suivant
+      ahead = cur.to < end ? grab(cur.to + 1) : null;
       ctl.enqueue(new Uint8Array(await cur.p));
       pos = cur.to + 1;
       if (pos > end) ctl.close();
@@ -201,8 +191,6 @@ async function serveMedia(req, env, id) {
   return new Response(body, { status, headers });
 }
 
-
-/* ---------- Studio : calques, musique, filtres (nettoyage de ce que envoie le navigateur) ---------- */
 const clamp = (n, a, b, d = 0) => { n = Number(n); return Number.isFinite(n) ? Math.min(b, Math.max(a, n)) : d; };
 const str = (v, n) => String(v ?? '').slice(0, n);
 const httpsHost = (u, ...ends) => { try { const x = new URL(u); return x.protocol === 'https:' && ends.some(e => x.hostname.endsWith(e)) ? x.href : null; } catch { return null; } };
@@ -226,14 +214,14 @@ async function cleanMeta(env, me, raw) {
     if ((c.t === 'text' || c.t === 'meme' || c.t === 'emoji' || c.t === 'place') && !c.text) continue;
     layers.push(c);
   }
-  // les images ajoutées doivent être à moi
+
   const keep = new Set();
   for (const c of imgs) { const i = await hub(env).mediaInfo(c.media); if (i && i.owner === me.id && i.mime.startsWith('image/')) keep.add(c); }
-  // les citations doivent viser des gens qui existent et ne m'ont pas bloqué
+
   const cited = [];
   for (const c of mentions) {
     const u = await env.DB.prepare(`SELECT id, username FROM users WHERE id = ?1 AND ${NOT_BLOCKED('users.id')}`).bind(c.uid, me.id).first();
-    if (u) { c.text = u.username; cited.push(u.id); } else keep.add(c);   // retiré plus bas
+    if (u) { c.text = u.username; cited.push(u.id); } else keep.add(c);
   }
   out.layers = layers.filter(c => !(c.t === 'img' && !keep.has(c)) && !(c.t === 'mention' && !cited.includes(c.uid)));
   const mu = m.music;
@@ -248,7 +236,7 @@ async function cleanMeta(env, me, raw) {
   const json = JSON.stringify(out);
   return json.length > 20000 ? null : { meta: json, mentions: [...new Set(cited)], parsed: out };
 }
-// tous les fichiers liés à une publication (photo de fond, images ajoutées, musique)
+
 function mediaOfRow(row) {
   const ids = [];
   if (row.media) ids.push(row.media);
@@ -258,11 +246,9 @@ function mediaOfRow(row) {
 const dropMedia = async (env, row, owner) => { for (const id of mediaOfRow(row)) { try { await hub(env).deleteMedia(id, owner); } catch {} } };
 const parseMeta = r => { let m = null; try { m = r.meta ? JSON.parse(r.meta) : null; } catch {} return m; };
 
-
-/* ---------- e-mail + codes ---------- */
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,}$/;
 const sha = async t => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t))));
-// envoi direct par SMTP (ex. Gmail avec un « mot de passe d'application ») : aucun domaine nécessaire
+
 async function smtpSend(env, to, subject, text) {
   const { connect } = await import('cloudflare:sockets');
   const host = env.SMTP_HOST || 'smtp.gmail.com', port = Number(env.SMTP_PORT || 465);
@@ -292,7 +278,7 @@ async function sendMail(env, to, subject, text) {
   const r = await smtpSend(env, to, subject, text);
   return r.ok ? r : { ...r, smtp: true };
 }
-// crée un code à 6 chiffres (1 par minute max), l'envoie, renvoie { error } ou { ok }
+
 async function issueCode(env, user, email, purpose, lang) {
   const last = await env.DB.prepare('SELECT created FROM codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1').bind(user.id, purpose).first();
   if (last && now() - last.created < 30e3) return { error: `Attends encore ${Math.max(1, Math.ceil((30e3 - (now() - last.created)) / 1000))} s avant de redemander un code.`, status: 429 };
@@ -310,7 +296,7 @@ async function issueCode(env, user, email, purpose, lang) {
     : `Voici ton code pour confirmer ton e-mail sur Clik :\n\n${code}\n\nIl est valable 10 minutes.`;
   const m = await sendMail(env, email, subject, text);
   if (!m.ok) {
-    await env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose).run();   // échec d'envoi : pas d'attente, on peut réessayer tout de suite
+    await env.DB.prepare('DELETE FROM codes WHERE user_id = ? AND purpose = ?').bind(user.id, purpose).run();
     if (env.MAIL_DEBUG === '1') return { ok: true, debugCode: code };
     const msg = m.missing ? 'L’envoi d’e-mails n’est pas encore activé sur Clik (SMTP_USER et SMTP_PASS manquants dans Cloudflare).'
       : /535|auth|credentials|username|password/i.test(m.reason || '') ? 'Gmail a refusé la connexion. Vérifie SMTP_USER (ton adresse Gmail) et SMTP_PASS (mot de passe d’application, 16 lettres sans espaces).'
@@ -319,7 +305,7 @@ async function issueCode(env, user, email, purpose, lang) {
   }
   return env.MAIL_DEBUG === '1' ? { ok: true, debugCode: code } : { ok: true };
 }
-// vérifie un code (5 essais max) ; renvoie la ligne si bon, sinon null
+
 async function checkCode(env, userId, purpose, code) {
   const row = await env.DB.prepare('SELECT * FROM codes WHERE user_id = ? AND purpose = ? ORDER BY id DESC LIMIT 1').bind(userId, purpose).first();
   if (!row || row.expires < now() || row.tries >= 5) return null;
@@ -357,7 +343,6 @@ async function eraseUser(env, id) {
   sessionCache.clear();
 }
 
-/* ---------- API ---------- */
 async function api(req, env, url) {
   const path = url.pathname;
   const ip = req.headers.get('cf-connecting-ip') || 'local';
@@ -366,7 +351,7 @@ async function api(req, env, url) {
 
   if (path === '/api/signup' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
-    if (body.website) return json({ error: 'Inscription refusée.' }, 400);                 // piège à robots (champ caché rempli)
+    if (body.website) return json({ error: 'Inscription refusée.' }, 400);
     if (await limitDb(env, 'su:' + ip, 5, 3600)) return err('Trop d’inscriptions depuis ce réseau. Réessaie plus tard.', 429);
     const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase();
     const name = String(body.name || '').trim().slice(0, 40);
@@ -391,18 +376,16 @@ async function api(req, env, url) {
   if (path === '/api/login' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const username = String(body.username || '').trim().replace(/^@/, '').toLowerCase().slice(0, 40);
-    // blocage anti-devinette partagé entre tous les serveurs : 10 échecs par pseudo ou 30 par réseau en 15 min
+
     if (await failCount(env, 'lf:u:' + username, 900) >= 10 || await failCount(env, 'lf:i:' + ip, 900) >= 30) return err('Trop d’essais ratés. Réessaie dans 15 minutes.', 429);
     const u = await env.DB.prepare('SELECT * FROM users WHERE username = ?').bind(username).first();
-    const okPass = u ? await hub(env).verify(String(body.password || ''), u.pass) : (await hub(env).verify(String(body.password || ''), DUMMY_HASH), false);   // même durée si le pseudo n'existe pas
+    const okPass = u ? await hub(env).verify(String(body.password || ''), u.pass) : (await hub(env).verify(String(body.password || ''), DUMMY_HASH), false);
     if (!u || !okPass) { await failHit(env, 'lf:u:' + username, 900); await failHit(env, 'lf:i:' + ip, 900); return err('Pseudo ou mot de passe incorrect.', 401); }
     if (u.suspended) return err('Ce compte est suspendu.', 403);
     await env.DB.prepare('DELETE FROM rl WHERE k = ?').bind('lf:u:' + username).run();
     return json({ user: publicUser(u) }, 200, { 'set-cookie': await sessionCookie(env, req, u.id) });
   }
 
-
-  // mot de passe oublié : on envoie un code si le compte a un e-mail confirmé (réponse toujours identique)
   if (path === '/api/password/forgot' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const id = String(body.identifier || '').trim().replace(/^@/, '').toLowerCase();
@@ -444,7 +427,6 @@ async function api(req, env, url) {
     await db.prepare('DELETE FROM sessions WHERE token = ?').bind(me.token).run();
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
-
 
   if (path === '/api/email/request' && req.method === 'POST') {
     if (rate('emr:' + me.id, 8, 15 * 60e3)) return err('Trop de demandes de code. Réessaie dans quelques minutes.', 429);
@@ -500,10 +482,9 @@ async function api(req, env, url) {
     return json({ iceServers });
   }
 
-  /* ----- fichiers (photos, vocaux, vidéos, musique) ----- */
   const mimeOf = r => (r.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
   const limitOf = mime => LIMITS[mime.split('/')[0]];
-  if (path === '/api/media' && req.method === 'POST') {        // petit fichier, un seul envoi
+  if (path === '/api/media' && req.method === 'POST') {
     const mime = mimeOf(req);
     if (!MEDIA_TYPES.includes(mime)) return err('Ce type de fichier n’est pas accepté.', 415);
     const buf = await req.arrayBuffer();
@@ -511,28 +492,27 @@ async function api(req, env, url) {
     const res = await hub(env).putMedia(me.id, mime, buf);
     return res.error ? err(res.error, res.status || 400) : json({ id: res.id });
   }
-  if (path === '/api/media/start' && req.method === 'POST') {  // gros fichier : on prépare
+  if (path === '/api/media/start' && req.method === 'POST') {
     const mime = String(body.mime || '').toLowerCase(), size = Number(body.size);
     if (!MEDIA_TYPES.includes(mime)) return err('Ce type de fichier n’est pas accepté.', 415);
     if (!size || size > limitOf(mime)) return err(`Fichier trop gros (${Math.round(limitOf(mime) / 1e6)} Mo maximum).`, 413);
     const res = await hub(env).begin(me.id, mime, size);
     return res.error ? err(res.error, res.status || 400) : json({ id: res.id, part: PART });
   }
-  if (path === '/api/media/part' && req.method === 'POST') {   // un bloc
+  if (path === '/api/media/part' && req.method === 'POST') {
     const id = url.searchParams.get('id') || '', k = Number(url.searchParams.get('k'));
     if (!/^[a-f0-9]{32}$/.test(id) || !(k >= 0)) return err('Envoi invalide.');
     const buf = await req.arrayBuffer();
     const res = await hub(env).putPart(me.id, id, k, buf);
     return res.error ? err(res.error, res.status || 400) : json({ ok: true });
   }
-  if (path === '/api/media/finish' && req.method === 'POST') { // terminé
+  if (path === '/api/media/finish' && req.method === 'POST') {
     const res = await hub(env).finish(me.id, String(body.id || ''));
     return res.error ? err(res.error, res.status || 400) : json({ id: res.id });
   }
   const mm = path.match(/^\/api\/media\/([a-f0-9]{32})$/);
   if (mm && req.method === 'GET') return serveMedia(req, env, mm[1]);
 
-  /* ----- recherche et suggestions ----- */
   if (path === '/api/users') {
     const term = String(url.searchParams.get('q') || '').trim().replace(/^@/, '').replace(/[%_]/g, '');
     if (!term) return json({ users: [] });
@@ -542,7 +522,7 @@ async function api(req, env, url) {
     return json({ users: results.map(publicUser) });
   }
   if (path === '/api/suggestions') {
-    // amis d'amis d'abord (le plus de relations en commun), puis les nouveaux
+
     const { results } = await db.prepare(`SELECT id, username, name, avatar, verified, vstyle,
         (SELECT COUNT(*) FROM follows f1 JOIN follows f2 ON f2.follower = f1.followee AND f2.followee = users.id
           WHERE f1.follower = ?2 AND f1.pending = 0 AND f2.pending = 0) AS mutual
@@ -553,10 +533,9 @@ async function api(req, env, url) {
     return json({ users: results.map(r => ({ ...publicUser(r), mutual: r.mutual })) });
   }
 
-  /* ----- profils ----- */
   let m = path.match(/^\/api\/profile\/([a-z0-9._]{3,20})$/i);
   if (m && req.method === 'GET') {
-    // 2 allers-retours seulement vers la base : (1) la personne et si elle m'a bloqué, (2) tout le reste d'un coup
+
     const p = await db.prepare(`SELECT ${USER_COLS}, created, private, status_text, status_music, status_at, EXISTS(SELECT 1 FROM blocks WHERE blocker = users.id AND blocked = ?2) AS blocked_me FROM users WHERE username = ?1`).bind(m[1], me.id).first();
     if (!p || p.blocked_me) return err('Profil introuvable.', 404);
     const isMe = p.id === me.id;
@@ -602,7 +581,6 @@ async function api(req, env, url) {
     return json({ user: { id: me.id, username: me.username, name, avatar }, bio, link });
   }
 
-  /* ----- abonnements ----- */
   if (path === '/api/follow' && req.method === 'POST') {
     if (rate('fo:' + me.id, 60, 3600000)) return TOO_FAST();
     const id = Number(body.id);
@@ -648,7 +626,6 @@ async function api(req, env, url) {
     return json({ users: results.map(u => ({ ...u, iFollow: !!u.iFollow })) });
   }
 
-  /* ----- blocages ----- */
   if (path === '/api/block' && req.method === 'POST') {
     const id = Number(body.id);
     if (!id || id === me.id || !(await db.prepare('SELECT 1 FROM users WHERE id = ?').bind(id).first())) return err('Utilisateur introuvable.', 404);
@@ -668,7 +645,6 @@ async function api(req, env, url) {
     return json({ users: results });
   }
 
-  /* ----- meilleurs amis (story réservée) ----- */
   if (path === '/api/close-friends' && req.method === 'GET') {
     const { results } = await db.prepare('SELECT u.id, u.username, u.name, u.avatar FROM close_friends c JOIN users u ON u.id = c.friend WHERE c.owner = ? ORDER BY u.name').bind(me.id).all();
     return json({ users: results });
@@ -686,7 +662,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- réglages par discussion (fond, épinglage) ----- */
   if (path === '/api/chat-prefs' && req.method === 'GET') {
     const { results } = await db.prepare('SELECT peer_id, theme, pinned FROM chat_prefs WHERE user_id = ?').bind(me.id).all();
     return json({ prefs: Object.fromEntries(results.map(r => [r.peer_id, { theme: r.theme || '', pinned: !!r.pinned }])) });
@@ -705,13 +680,12 @@ async function api(req, env, url) {
     return json({ theme, pinned: !!pinned });
   }
 
-  /* ----- statut du moment (texte + chanson, 24 h) ----- */
   if (path.startsWith('/api/instants')) {
     const IH = 24 * 3600e3;
-    // sender -> viewers: qui peut voir un instantané de `col`
+
     const ELIGIBLE = `((i.audience = 'close' AND EXISTS (SELECT 1 FROM close_friends c WHERE c.owner = i.user_id AND c.friend = ?1))
       OR (i.audience = 'mutuals' AND EXISTS (SELECT 1 FROM follows f1 WHERE f1.follower = ?1 AND f1.followee = i.user_id AND f1.pending = 0) AND EXISTS (SELECT 1 FROM follows f2 WHERE f2.follower = i.user_id AND f2.followee = ?1 AND f2.pending = 0)))`;
-    // nettoyage : instantanés expirés (24 h)
+
     const old = await db.prepare('SELECT id, media, user_id FROM instants WHERE created < ? LIMIT 20').bind(now() - IH).all();
     for (const o of old.results) { try { await hub(env).deleteMedia(o.media, o.user_id); } catch {} await db.batch([db.prepare('DELETE FROM instants WHERE id = ?').bind(o.id), db.prepare('DELETE FROM instant_views WHERE instant_id = ?').bind(o.id)]); }
     if (path === '/api/instants' && req.method === 'GET') {
@@ -770,7 +744,6 @@ async function api(req, env, url) {
     return json({ status: { text, music, at: now() } });
   }
 
-  /* ----- mot de passe, suppression du compte ----- */
   if (path === '/api/password/change' && req.method === 'POST') {
     if (throttled(ip)) return err('Trop d’essais. Réessaie dans quelques minutes.', 429);
     const u = await db.prepare('SELECT pass FROM users WHERE id = ?').bind(me.id).first();
@@ -794,7 +767,6 @@ async function api(req, env, url) {
     return json({ ok: true }, 200, { 'set-cookie': 'clik_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0' });
   }
 
-  /* ----- sourdine, signalement, séries, annonces ----- */
   if (path === '/api/mute' && req.method === 'POST') {
     const id = Number(body.id); if (!id || id === me.id) return err('Impossible.');
     await db.prepare(body.on ? 'INSERT OR IGNORE INTO mutes(user_id, peer_id) VALUES (?,?)' : 'DELETE FROM mutes WHERE user_id = ? AND peer_id = ?').bind(me.id, id).run();
@@ -810,7 +782,7 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
   if (path === '/api/streaks') {
-    // jours de suite où vous vous êtes écrit tous les deux (jour = jour local, décalage fourni par l'appareil)
+
     const off = Math.max(-840, Math.min(840, Number(url.searchParams.get('tz')) || 0)) * 60000;
     const day = t => Math.floor((t - off) / 864e5), today = day(now());
     const { results } = await db.prepare('SELECT sender, recipient, created FROM messages WHERE (sender = ?1 OR recipient = ?1) AND deleted = 0 AND created > ?2 ORDER BY created DESC LIMIT 8000').bind(me.id, now() - 120 * 864e5).all();
@@ -834,7 +806,6 @@ async function api(req, env, url) {
     return json({ announcement: a || null });
   }
 
-  /* ----- mes données (export) ----- */
   if (path === '/api/me/export') {
     if (rate('ex:' + me.id, 5, 3600000)) return TOO_FAST();
     const id = me.id, all = async (q, ...b) => (await db.prepare(q).bind(...b).all()).results;
@@ -871,7 +842,6 @@ async function api(req, env, url) {
     return new Response(JSON.stringify(data, null, 2), { headers: { 'content-type': 'application/json; charset=utf-8', 'content-disposition': 'attachment; filename="clik-mes-donnees.json"', 'cache-control': 'no-store' } });
   }
 
-  /* ----- espace staff ----- */
   if (path.startsWith('/api/admin/')) {
     if (!isAdmin(env, me)) return err('Accès réservé à l’équipe.', 403);
     const q = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
@@ -984,7 +954,6 @@ async function api(req, env, url) {
     return err('Introuvable.', 404);
   }
 
-  /* ----- notifications push ----- */
   if (path === '/api/push/key') return json({ key: (await vapid(db)).pub });
   if (path === '/api/push/subscribe' && req.method === 'POST') {
     const sub = body.subscription || {};
@@ -998,7 +967,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- publications enregistrées ----- */
   if (path === '/api/posts/save' && req.method === 'POST') {
     const id = Number(body.id), on = body.on !== false;
     if (on) {
@@ -1017,7 +985,6 @@ async function api(req, env, url) {
     return json({ posts: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, meta: r.meta, created: r.created, pinned: 0, comments: r.comments, likes: r.likes, liked: r.liked, saved: 1, author: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })) });
   }
 
-  /* ----- j'aime sur les publications ----- */
   if (path === '/api/posts/like' && req.method === 'POST') {
     const id = Number(body.id);
     const po = await db.prepare(`SELECT t.user_id FROM posts t WHERE t.id = ?1 AND ${NOT_BLOCKED('t.user_id')} AND ${CAN_SEE('t.user_id')}`).bind(id, me.id).first();
@@ -1035,7 +1002,6 @@ async function api(req, env, url) {
     return r.meta.changes ? json({ ok: true }) : err('Publication introuvable.', 404);
   }
 
-  /* ----- stories : vues, archive, modification ----- */
   if (path === '/api/stories/view' && req.method === 'POST') {
     const id = Number(body.id);
     const st = await db.prepare(`SELECT s.user_id FROM stories s WHERE s.id = ?1 AND s.user_id != ?2 AND (EXISTS(SELECT 1 FROM follows f WHERE f.follower = ?2 AND f.followee = s.user_id AND f.pending = 0)) AND (s.audience = 'all' OR EXISTS(SELECT 1 FROM close_friends cf WHERE cf.owner = s.user_id AND cf.friend = ?2)) AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id).first();
@@ -1076,7 +1042,6 @@ async function api(req, env, url) {
     return json({ ok: true, caption, audience });
   }
 
-  /* ----- fil d'activité (le cœur en haut des messages) ----- */
   if (path === '/api/activity' && req.method === 'GET') {
     const { results } = await db.prepare(`SELECT a.id, a.kind, a.target, a.text, a.created, u.id AS uid, u.username, u.name, u.avatar
       FROM activity a JOIN users u ON u.id = a.from_id WHERE a.user_id = ?1 AND ${NOT_BLOCKED('a.from_id')} ORDER BY a.id DESC LIMIT 80`).bind(me.id, me.id).all();
@@ -1088,7 +1053,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- publications ----- */
   if (path === '/api/posts' && req.method === 'POST') {
     if (rate('post:' + me.id, 10, 3600.0)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 300);
@@ -1134,7 +1098,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- stories (24 h) ----- */
   if (path === '/api/stories' && req.method === 'POST') {
     if (rate('st:' + me.id, 30, 3600000)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 150);
@@ -1178,8 +1141,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-
-  /* ----- j'aime sur les stories ----- */
   if (path === '/api/stories/like' && req.method === 'POST') {
     const id = Number(body.id);
     const st = await db.prepare(`SELECT s.user_id FROM stories s WHERE s.id = ?1 AND s.created >= ?3 AND (s.user_id = ?2 OR EXISTS(SELECT 1 FROM follows f WHERE f.follower = ?2 AND f.followee = s.user_id AND f.pending = 0)) AND (s.audience = 'all' OR s.user_id = ?2 OR EXISTS(SELECT 1 FROM close_friends cf WHERE cf.owner = s.user_id AND cf.friend = ?2)) AND ${NOT_BLOCKED('s.user_id')}`).bind(id, me.id, now() - STORY_HOURS * 3600e3).first();
@@ -1193,7 +1154,6 @@ async function api(req, env, url) {
     return json({ liked: like, likes: cnt.results[0].n });
   }
 
-  /* ----- commentaires (reels et publications) ----- */
   const commentTarget = async (kind, id) => {
     const table = kind === 'reel' ? 'reels' : kind === 'post' ? 'posts' : null;
     if (!table || !id) return null;
@@ -1229,7 +1189,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- reels (vidéos courtes) ----- */
   if (path === '/api/reels' && req.method === 'POST') {
     if (rate('re:' + me.id, 15, 3600000)) return TOO_FAST();
     const caption = String(body.caption || '').trim().slice(0, 200);
@@ -1248,7 +1207,7 @@ async function api(req, env, url) {
     return json({ reels: results.map(r => ({ id: r.id, media: r.media, caption: r.caption, created: r.created, likes: r.likes, comments: r.comments, liked: !!r.liked, user: { id: r.uid, username: r.username, name: r.name, avatar: r.avatar } })), more: results.length === 12 });
   }
   if (path === '/api/reels/like' && req.method === 'POST') {
-    // 2 allers-retours seulement : (1) le reel existe et personne n'a bloqué personne, (2) on enregistre et on compte d'un coup
+
     const id = Number(body.id);
     const r = await db.prepare(`SELECT r.user_id FROM reels r WHERE r.id = ?1 AND ${NOT_BLOCKED('r.user_id')} AND ${CAN_SEE('r.user_id')} AND NOT EXISTS(SELECT 1 FROM blocks WHERE blocker = ?2 AND blocked = r.user_id)`).bind(id, me.id).first();
     if (!r) return err('Reel introuvable.', 404);
@@ -1271,8 +1230,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-
-  /* ----- groupes ----- */
   if (path === '/api/groups' && req.method === 'GET') {
     const { results } = await db.prepare(`
       SELECT g.id, g.name, g.owner, gm.role, gm.muted, gm.last_read,
@@ -1442,7 +1399,6 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
-  /* ----- conversations et messages ----- */
   if (path === '/api/conversations') {
     const { results } = await db.prepare(`
       WITH p AS (
@@ -1584,7 +1540,7 @@ async function api(req, env, url) {
 }
 
 let wipeChecked = false;
-// en-têtes de sécurité ajoutés à chaque réponse du serveur
+
 const SEC_HEADERS = {
   'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
   'x-content-type-options': 'nosniff',
@@ -1612,7 +1568,7 @@ const worker = {
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    // protection « requête venue d'un autre site » : les actions (POST, etc.) et le temps réel doivent venir de Clik lui-même
+
     const origin = req.headers.get('origin');
     if (origin && (url.pathname.startsWith('/api/') || url.pathname === '/ws') && (req.method !== 'GET' && req.method !== 'HEAD' || url.pathname === '/ws')) {
       let ok = false; try { const o = new URL(origin); ok = o.host === url.host || o.host === 'localhost' || o.host === '127.0.0.1'; } catch {}
@@ -1622,7 +1578,7 @@ const worker = {
     return res.status === 101 ? res : withSec(res);
   },
   async handle(req, env, ctx, url) {
-    // remise à zéro unique (demandée le 2026-12-08) : vide les photos et vidéos gardées dans le coffre
+
     if (!wipeChecked) {
       wipeChecked = true;
       try {
@@ -1630,7 +1586,7 @@ const worker = {
         if (!done) { await hub(env).wipeAll(); await env.DB.prepare("INSERT OR IGNORE INTO kv(k, v) VALUES ('wipe-20261208', '1')").run(); }
       } catch (e) { console.error('wipe', e); wipeChecked = false; }
     }
-    // photos et vidéos : copie au plus près du téléphone (très rapide à la 2e lecture)
+
     const mm = req.method === 'GET' && url.pathname.match(/^\/api\/media\/([a-f0-9]{32})$/);
     if (mm) {
       const cache = caches.default, key = new Request(url.origin + url.pathname);
@@ -1661,7 +1617,6 @@ const worker = {
 };
 export default worker;
 
-/* ---------- temps réel, fichiers, mots de passe ---------- */
 function activityOf(t, d) {
   switch (t) {
     case 'follow': case 'follow:request': case 'follow:accepted': return { kind: t };
@@ -1690,7 +1645,7 @@ function pushText(t, d) {
 export class Hub extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    // répond aux « ping » du navigateur sans réveiller l’objet
+
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
     ctx.blockConcurrencyWhile(async () => {
       this.sql.exec('CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY, owner INTEGER NOT NULL, mime TEXT NOT NULL, size INTEGER NOT NULL, data BLOB NOT NULL, created INTEGER NOT NULL)');
@@ -1701,7 +1656,6 @@ export class Hub extends DurableObject {
   }
   get sql() { return this.ctx.storage.sql; }
 
-  /* --- mots de passe : calculés ici, où la limite de temps de calcul est large --- */
   async hash(password) {
     const salt = crypto.getRandomValues(new Uint8Array(16));
     return `pbkdf2$${PBKDF2_ITER}$${b64(salt)}$${b64(await derive(password, salt, PBKDF2_ITER))}`;
@@ -1715,8 +1669,6 @@ export class Hub extends DurableObject {
     return diff === 0;
   }
 
-  /* --- fichiers : stockés par morceaux de 1 Mo (aucun quota par personne) ---
-     C'est ici qu'on changera le stockage plus tard (disque dur, R2…) : tout passe par ces méthodes. */
   rateOk(owner) {
     const a = this.sql.exec('SELECT COUNT(*) AS n FROM media WHERE owner = ? AND created > ?', owner, now() - 3600e3).one().n;
     const b = this.sql.exec('SELECT COUNT(*) AS n FROM upload WHERE owner = ?', owner).one().n;
@@ -1736,7 +1688,7 @@ export class Hub extends DurableObject {
     return { id };
   }
   async begin(owner, mime, size) {
-    // on nettoie les envois abandonnés depuis plus d'une heure
+
     for (const r of [...this.sql.exec('SELECT id FROM upload WHERE created < ?', now() - 3600e3)]) { this.sql.exec('DELETE FROM media_part WHERE id = ?', r.id); this.sql.exec('DELETE FROM upload WHERE id = ?', r.id); }
     if (!this.rateOk(owner)) return { error: 'Trop d’envois. Réessaie dans un moment.', status: 429 };
     const id = hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -1767,7 +1719,7 @@ export class Hub extends DurableObject {
   async getRange(id, start, end) {
     const r = [...this.sql.exec('SELECT size, data FROM media WHERE id = ?', id)][0];
     if (!r) return new ArrayBuffer(0);
-    if (r.data.byteLength) return r.data.slice(start, end + 1);        // anciens fichiers, stockés d'un bloc
+    if (r.data.byteLength) return r.data.slice(start, end + 1);
     const from = Math.floor(start / CHUNK), to = Math.floor(end / CHUNK);
     const out = new Uint8Array(end - start + 1); let off = 0;
     for (const p of this.sql.exec('SELECT seq, data FROM media_part WHERE id = ? AND seq BETWEEN ? AND ? ORDER BY seq', id, from, to)) {
@@ -1789,7 +1741,6 @@ export class Hub extends DurableObject {
     this.sql.exec('DELETE FROM media WHERE id = ?', id);
   }
 
-  /* --- connexions --- */
   async fetch(req) {
     const user = JSON.parse(req.headers.get('x-clik-user'));
     const { 0: client, 1: server } = new WebSocketPair();
@@ -1815,7 +1766,7 @@ export class Hub extends DurableObject {
     const msg = JSON.stringify({ t, d });
     for (const ws of this.ctx.getWebSockets()) if (ws !== except) { try { ws.send(msg); } catch {} }
   }
-  // appelé par le Worker (ex. « Lu », réaction)
+
   async notify(uid, t, d) {
     this.sendTo(uid, t, d);
     const act = activityOf(t, d);
@@ -1823,7 +1774,7 @@ export class Hub extends DurableObject {
     const p = pushText(t, d);
     if (p) await this.maybePush(uid, p);
   }
-  // vrai si la personne a l'appli ouverte et visible (sinon on envoie une notification push)
+
   reachable(uid) { return this.ctx.getWebSockets('u:' + uid).some(ws => ws.deserializeAttachment()?.vis !== false); }
   async maybePush(uid, data, urgent) {
     if (this.reachable(uid)) return;
@@ -1860,7 +1811,6 @@ export class Hub extends DurableObject {
     return msg;
   }
 
-  /* appels — gardés dans le stockage de l’objet pour survivre à la mise en veille */
   async calls() { return [...(await this.ctx.storage.list({ prefix: 'call:' })).entries()].map(([k, v]) => ({ id: k.slice(5), ...v })); }
   async finishCall(callId, status) {
     const c = await this.ctx.storage.get('call:' + callId);
@@ -1891,7 +1841,6 @@ export class Hub extends DurableObject {
     catch (e) { console.error(e); ack({ error: 'Erreur serveur.' }); }
   }
 
-  // vérifie un message photo ou vocal et renvoie son contenu nettoyé
   async cleanMedia(me, kind, raw) {
     let b; try { b = JSON.parse(raw); } catch { return null; }
     const info = typeof b?.id === 'string' ? await this.mediaInfo(b.id) : null;

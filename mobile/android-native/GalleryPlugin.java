@@ -28,7 +28,6 @@ import com.getcapacitor.annotation.PermissionCallback;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 
-/** Liste les photos récentes du téléphone (vignettes) et lit une photo choisie. */
 @CapacitorPlugin(
     name = "Gallery",
     permissions = {

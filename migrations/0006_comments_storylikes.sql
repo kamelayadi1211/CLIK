@@ -1,6 +1,6 @@
 CREATE TABLE comments (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  kind TEXT NOT NULL,            -- 'reel' | 'post'
+  kind TEXT NOT NULL,
   target INTEGER NOT NULL,
   user_id INTEGER NOT NULL,
   body TEXT NOT NULL,
