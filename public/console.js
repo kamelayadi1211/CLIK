@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const out = $('out'), inp = $('in'), ps = $('ps'), term = $('term');
-  const LOCAL = ['help', 'status', 'stats', 'online', 'users', 'find', 'user', 'verify', 'unverify', 'suspend', 'unsuspend', 'kick', 'reports', 'log', 'announce', 'whoami', 'version', 'report', 'metrics', 'db', 'watch', 'clear', 'history', 'theme', 'login', 'logout', 'exit'];
+  const LOCAL = ['help', 'status', 'stats', 'online', 'users', 'find', 'user', 'verify', 'unverify', 'suspend', 'unsuspend', 'kick', 'reports', 'log', 'announce', 'whoami', 'version', 'report', 'ip', 'metrics', 'db', 'watch', 'clear', 'history', 'theme', 'login', 'logout', 'exit'];
   let me = null, hist = [], hi = 0, busy = false, askPass = null;
   try { hist = JSON.parse(sessionStorage.getItem('clik-console-hist') || '[]'); hi = hist.length; } catch {}
   try { document.body.dataset.theme = localStorage.getItem('clik-console-theme') || 'green'; } catch {}
@@ -86,7 +86,6 @@
   term.addEventListener('click', () => { if (!getSelection().toString()) inp.focus(); });
 
   out.addEventListener('click', e => { const d = e.target.closest('.run'); if (!d || busy || getSelection().toString()) return; if (watcher) stopWatch(); inp.value = d.dataset.c; $('line').requestSubmit(); });
-  $('quick').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || busy) return; if (watcher) stopWatch(); inp.value = b.dataset.c; $('line').requestSubmit(); });
   (async () => {
     banner(); await whoami();
     if (me) print('Connecté en tant que @' + me.username + '.', 'ok'); else print('Pas connecté. Tape : login <pseudo>', 'warn');

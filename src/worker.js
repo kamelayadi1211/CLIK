@@ -64,7 +64,16 @@ async function userFromRequest(env, req) {
   sessionCache.set(token, { user, at: now() });
   return user;
 }
+async function noteIp(env, req, userId) {
+  try {
+    const ip = (req.headers.get('cf-connecting-ip') || '').slice(0, 64); if (!ip) return;
+    const country = req.cf && req.cf.country ? String(req.cf.country).slice(0, 2) : null, t = now();
+    await env.DB.prepare('INSERT INTO user_ips(user_id, ip, country, first, last, n) VALUES (?,?,?,?,?,1) ON CONFLICT(user_id, ip) DO UPDATE SET last = excluded.last, n = n + 1, country = COALESCE(excluded.country, country)').bind(userId, ip, country, t, t).run();
+    if (Math.random() < 0.02) await env.DB.prepare('DELETE FROM user_ips WHERE last < ?').bind(t - 90 * 864e5).run();
+  } catch {}
+}
 async function sessionCookie(env, req, userId) {
+  await noteIp(env, req, userId);
   const token = hex(crypto.getRandomValues(new Uint8Array(32)));
   await env.DB.prepare('INSERT INTO sessions(token, user_id, created) VALUES (?,?,?)').bind('h1:' + await sha256hex(token), userId, now()).run();
   const secure = new URL(req.url).protocol === 'https:' ? '; Secure' : '';
@@ -1553,6 +1562,7 @@ const CMDS = {
   online: ['online', 'Nombre de personnes connectées en ce moment'],
   users: ['users [nombre]', 'Derniers comptes créés (10 par défaut, 40 max)'],
   find: ['find <texte>', 'Cherche un compte par pseudo ou nom'],
+  ip: ['ip <pseudo> | ip <adresse>', 'Adresses IP d’un compte, ou comptes qui ont utilisé une adresse (90 jours)'],
   user: ['user <pseudo>', 'Fiche d’un compte (rôle, dates, contenus, état)'],
   verify: ['verify <pseudo> [blue|gold|pink|lime|rainbow]', 'Donne le badge vérifié'],
   unverify: ['unverify <pseudo>', 'Retire le badge vérifié'],
@@ -1672,8 +1682,26 @@ async function runCmd(env, me, line, req) {
       row(pad('Posts', 14) + await cnt('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?', u.id));
       row(pad('Reels', 14) + await cnt('SELECT COUNT(*) AS n FROM reels WHERE user_id = ?', u.id));
       row(pad('Sessions', 14) + await cnt('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', u.id));
+      { const li = await one('SELECT ip, country, last FROM user_ips WHERE user_id = ? ORDER BY last DESC LIMIT 1', u.id); run('ip ' + u.username, pad('Dernière IP', 14) + (li ? li.ip + '  (' + (li.country || '--') + ', ' + ago(li.last) + ')' : 'inconnue') + '   ▶ toutes'); }
       (u.suspended ? bad : ok)(pad('État', 14) + (u.suspended ? 'SUSPENDU' : 'actif'));
       dim('Les messages privés ne sont jamais affichés ici.');
+    } else if (cmd === 'ip') {
+      if (need(1, 'ip <pseudo> | ip <adresse>')) return { out };
+      const arg = args[0].replace(/^@/, ''), isIp = /^[0-9a-fA-F:.]{3,45}$/.test(arg) && /[.:]/.test(arg);
+      if (isIp) {
+        const rs = await all('SELECT u.username, u.suspended, i.country, i.last, i.n FROM user_ips i JOIN users u ON u.id = i.user_id WHERE i.ip = ? ORDER BY i.last DESC LIMIT 40', arg);
+        await logAdmin(env, me, 'ip-lookup', arg);
+        h('Comptes vus sur ' + arg + '  (' + rs.length + ')'); if (!rs.length) dim('Aucun compte.');
+        for (const r of rs) run('user ' + r.username, pad('@' + r.username, 22) + pad(r.country || '--', 5) + pad(ago(r.last), 10) + r.n + ' connexion(s)' + (r.suspended ? '  [SUSPENDU]' : ''));
+        if (rs.length > 1) warn('Plusieurs comptes sur la même adresse : parfois une famille ou un wifi partagé, parfois des faux comptes.');
+      } else {
+        const u = await byName(arg); if (!u) { bad('Compte introuvable.'); return { out }; }
+        const rs = await all('SELECT ip, country, first, last, n FROM user_ips WHERE user_id = ? ORDER BY last DESC LIMIT 30', u.id);
+        await logAdmin(env, me, 'ip-lookup', '@' + u.username);
+        h('Adresses IP de @' + u.username + '  (' + rs.length + ')'); if (!rs.length) dim('Aucune pour l’instant : elles sont notées à chaque connexion.');
+        for (const r of rs) { const others = await cnt('SELECT COUNT(DISTINCT user_id) AS n FROM user_ips WHERE ip = ? AND user_id != ?', r.ip, u.id); run('ip ' + r.ip, pad(r.ip, 40) + pad(r.country || '--', 5) + pad(ago(r.last), 9) + r.n + 'x' + (others ? '   · ' + others + ' autre(s) compte(s)' : '')); }
+        if (rs.length) dim('Touche une adresse pour voir qui d’autre l’a utilisée.');
+      }
     } else if (cmd === 'verify' || cmd === 'unverify') {
       if (need(1, cmd + ' <pseudo>')) return { out };
       const u = await byName(args[0]); if (!u) { bad('Compte introuvable.'); return { out }; }
