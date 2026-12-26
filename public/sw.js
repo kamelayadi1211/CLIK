@@ -1,4 +1,4 @@
-const VERSION = '2026.12.26-4';
+const VERSION = '2026.12.26-5';
 const CACHE = 'clik-shell-' + VERSION;
 const SHELL = ['/', '/boot.js', '/app.css', '/app.js', '/i18n-en.js', '/studio.js', '/favicon.png', '/logo-dark-192.png', '/icon-192.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).catch(() => {})); });

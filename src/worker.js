@@ -46,6 +46,7 @@ async function derive(password, salt, iter) {
 
 async function sha256hex(t) { return hex(new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)))); }
 const sessionCache = new Map();
+const ipSeen = new Map();
 async function userFromRequest(env, req) {
   const token = parseCookies(req).clik_session;
   if (!token) return null;
@@ -60,6 +61,8 @@ async function userFromRequest(env, req) {
   }
   const { s_created, s_token, ...u } = r;
   const user = { ...u, token: s_token };
+  const ipk = user.id + '|' + (req.headers.get('cf-connecting-ip') || '');
+  if (now() - (ipSeen.get(ipk) || 0) > 36e5) { if (ipSeen.size > 2000) ipSeen.clear(); ipSeen.set(ipk, now()); await noteIp(env, req, user.id); }
   if (sessionCache.size > 500) sessionCache.clear();
   sessionCache.set(token, { user, at: now() });
   return user;
