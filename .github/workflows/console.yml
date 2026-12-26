@@ -1,0 +1,29 @@
+name: Console staff PC (.exe)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    defaults:
+      run:
+        working-directory: desktop-console
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+      - run: npm version 1.0.${{ github.run_number }} --no-git-tag-version
+      - run: npx electron-builder --win portable --publish never
+      - name: Publier
+        shell: bash
+        run: |
+          gh release delete console --yes --cleanup-tag 2>/dev/null || true
+          gh release create console dist/Clik-Console.exe --title "Clik Console 1.0.${{ github.run_number }}" --notes "Console staff : double-clique Clik-Console.exe." --target ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}

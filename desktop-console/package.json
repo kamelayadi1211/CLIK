@@ -1,0 +1,14 @@
+{
+  "name": "clik-console",
+  "version": "1.0.0",
+  "description": "Console staff de Clik",
+  "main": "main.js",
+  "author": "Clik",
+  "devDependencies": { "electron": "33.2.1", "electron-builder": "25.1.8" },
+  "build": {
+    "appId": "app.clik.console",
+    "productName": "Clik Console",
+    "files": ["main.js", "icon.png"],
+    "win": { "target": ["portable"], "icon": "icon.png", "artifactName": "Clik-Console.exe" }
+  }
+}

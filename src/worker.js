@@ -869,6 +869,11 @@ async function api(req, env, url) {
       }
       return json({ reports: rows });
     }
+    if (path === '/api/admin/cmd' && req.method === 'POST') {
+      const line = String(body.line || '').trim().slice(0, 400);
+      if (!line) return json({ out: [] });
+      return json(await runCmd(env, me, line, req));
+    }
     if (path === '/api/admin/log') return json({ log: await q('SELECT id, admin_name, action, target, detail, created FROM admin_log ORDER BY id DESC LIMIT 100') });
     if (path === '/api/admin/users') {
       const term = String(url.searchParams.get('q') || '').trim().replace(/[%_]/g, '').slice(0, 40);
@@ -1540,6 +1545,127 @@ async function api(req, env, url) {
 }
 
 let wipeChecked = false;
+
+const CMDS = {
+  help: ['help [commande]', 'Liste toutes les commandes (ou détaille une commande)'],
+  status: ['status', 'État du serveur : base de données, utilisateurs, activité, signalements'],
+  stats: ['stats', 'Chiffres détaillés (contenus, abonnements, aujourd’hui)'],
+  online: ['online', 'Nombre de personnes connectées en ce moment'],
+  users: ['users [nombre]', 'Derniers comptes créés (10 par défaut, 40 max)'],
+  find: ['find <texte>', 'Cherche un compte par pseudo ou nom'],
+  user: ['user <pseudo>', 'Fiche d’un compte (rôle, dates, contenus, état)'],
+  verify: ['verify <pseudo> [blue|gold|pink|lime|rainbow]', 'Donne le badge vérifié'],
+  unverify: ['unverify <pseudo>', 'Retire le badge vérifié'],
+  suspend: ['suspend <pseudo>', 'Suspend un compte et coupe ses sessions'],
+  unsuspend: ['unsuspend <pseudo>', 'Réactive un compte suspendu'],
+  kick: ['kick <pseudo>', 'Déconnecte un compte partout (il pourra se reconnecter)'],
+  reports: ['reports [nombre]', 'Signalements ouverts'],
+  log: ['log [nombre]', 'Dernières actions du staff'],
+  announce: ['announce <texte>', 'Publie une annonce visible par tout le monde'],
+  whoami: ['whoami', 'Qui est connecté dans la console'],
+  clear: ['clear', 'Efface l’écran (aussi Ctrl+L)'],
+  history: ['history', 'Tes dernières commandes'],
+  theme: ['theme <green|white|amber|blue>', 'Change les couleurs de la console'],
+  login: ['login <pseudo>', 'Se connecter avec un compte staff'],
+  logout: ['logout', 'Se déconnecter'],
+  exit: ['exit', 'Ferme la console'],
+};
+const ago = t => { if (!t) return 'jamais'; const m = Math.round((now() - t) / 60000); return m < 1 ? 'à l’instant' : m < 60 ? m + ' min' : m < 2880 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' j'; };
+const fdate = t => t ? new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '-';
+const pad = (v, n) => String(v).padEnd(n).slice(0, n);
+
+async function runCmd(env, me, line, req) {
+  const db = env.DB, parts = line.match(/"[^"]*"|\S+/g).map(x => x.replace(/^"|"$/g, '')), cmd = parts[0].toLowerCase(), args = parts.slice(1);
+  const out = [], ok = t => out.push('[ok]' + t), bad = t => out.push('[err]' + t), warn = t => out.push('[warn]' + t), dim = t => out.push('[dim]' + t), h = t => out.push('[h]' + t), row = t => out.push(t);
+  const one = async (sql, ...b) => db.prepare(sql).bind(...b).first();
+  const all = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
+  const cnt = async (sql, ...b) => (await one(sql, ...b)).n;
+  const byName = async name => one('SELECT * FROM users WHERE username = ?', String(name || '').replace(/^@/, '').toLowerCase());
+  const need = (n, usage) => args.length < n && (bad('Il manque quelque chose. Écris : ' + usage), true);
+  const day = 864e5;
+  try {
+    if (cmd === 'help' || cmd === '?') {
+      if (args[0] && CMDS[args[0].toLowerCase()]) { const c = CMDS[args[0].toLowerCase()]; h(c[0]); row('  ' + c[1]); }
+      else { h('Commandes disponibles :'); for (const [k, v] of Object.entries(CMDS)) row('  ' + pad(v[0], 46) + v[1]); dim('Astuce : Tab complète une commande, ↑ ↓ rappellent les précédentes.'); }
+    } else if (cmd === 'status') {
+      const t0 = Date.now(); await one('SELECT 1 AS n'); const ms = Date.now() - t0;
+      h('CLIK · état du serveur');
+      ok('Serveur          en ligne' + (req.cf && req.cf.colo ? '  (datacenter ' + req.cf.colo + ')' : ''));
+      (ms < 250 ? ok : warn)('Base de données  ' + (ms < 250 ? 'OK' : 'lente') + '  (' + ms + ' ms)');
+      let on = 0; try { on = (await hub(env).onlineIds()).length; } catch {}
+      row('Connectés        ' + on);
+      row('Comptes          ' + await cnt('SELECT COUNT(*) AS n FROM users') + '   (+' + await cnt('SELECT COUNT(*) AS n FROM users WHERE created > ?', now() - day) + ' aujourd’hui)');
+      row('Messages 24 h    ' + await cnt('SELECT COUNT(*) AS n FROM messages WHERE created > ?', now() - day));
+      row('Actifs 24 h      ' + await cnt('SELECT COUNT(DISTINCT sender) AS n FROM messages WHERE created > ?', now() - day));
+      const rep = await cnt("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'");
+      (rep ? warn : ok)('Signalements     ' + rep + (rep ? ' à traiter  → reports' : ' ouverts'));
+      const sus = await cnt('SELECT COUNT(*) AS n FROM users WHERE suspended = 1'); row('Suspendus        ' + sus);
+      row('Heure serveur    ' + fdate(now()));
+    } else if (cmd === 'stats') {
+      h('CLIK · chiffres');
+      for (const [l, t] of [['Comptes', 'users'], ['Messages', 'messages'], ['Posts', 'posts'], ['Reels', 'reels'], ['Stories', 'stories'], ['Commentaires', 'comments'], ['Abonnements', 'follows'], ['Groupes', 'groups']]) { try { row(pad(l, 14) + await cnt(`SELECT COUNT(*) AS n FROM ${t}`)); } catch {} }
+      row(pad('Vérifiés', 14) + await cnt('SELECT COUNT(*) AS n FROM users WHERE verified = 1'));
+      row(pad('Messages auj.', 14) + await cnt('SELECT COUNT(*) AS n FROM messages WHERE created > ?', now() - day));
+      row(pad('Posts auj.', 14) + await cnt('SELECT COUNT(*) AS n FROM posts WHERE created > ?', now() - day));
+    } else if (cmd === 'online') {
+      let ids = []; try { ids = await hub(env).onlineIds(); } catch {}
+      row('Connectés : ' + ids.length);
+      if (ids.length && ids.length <= 20) { const us = await all(`SELECT username FROM users WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids); row('  ' + us.map(u => '@' + u.username).join('  ')); }
+    } else if (cmd === 'users') {
+      const nn = Math.min(Math.max(parseInt(args[0]) || 10, 1), 40);
+      const us = await all('SELECT id, username, name, created, verified, suspended, is_admin FROM users ORDER BY id DESC LIMIT ?', nn);
+      h(pad('ID', 6) + pad('PSEUDO', 20) + pad('CRÉÉ', 18) + 'ÉTAT');
+      for (const u of us) row(pad(u.id, 6) + pad('@' + u.username, 20) + pad(fdate(u.created).slice(0, 16), 18) + [u.is_admin ? 'staff' : '', u.verified ? 'vérifié' : '', u.suspended ? 'SUSPENDU' : ''].filter(Boolean).join(' '));
+    } else if (cmd === 'find') {
+      if (need(1, 'find <texte>')) return { out };
+      const like = '%' + args.join(' ').toLowerCase().replace(/[%_]/g, '') + '%';
+      const us = await all('SELECT id, username, name, suspended FROM users WHERE lower(username) LIKE ? OR lower(name) LIKE ? ORDER BY id DESC LIMIT 20', like, like);
+      if (!us.length) warn('Aucun résultat.'); for (const u of us) row(pad(u.id, 6) + pad('@' + u.username, 22) + u.name + (u.suspended ? '  [SUSPENDU]' : ''));
+    } else if (cmd === 'user') {
+      if (need(1, 'user <pseudo>')) return { out };
+      const u = await byName(args[0]); if (!u) { bad('Compte introuvable.'); return { out }; }
+      h('@' + u.username + (u.verified ? '  ✔ vérifié' : '') + (u.is_admin ? '  [staff]' : ''));
+      row(pad('ID', 14) + u.id); row(pad('Nom', 14) + u.name);
+      row(pad('Créé', 14) + fdate(u.created));
+      row(pad('Abonnés', 14) + await cnt('SELECT COUNT(*) AS n FROM follows WHERE followee = ? AND pending = 0', u.id));
+      row(pad('Abonnements', 14) + await cnt('SELECT COUNT(*) AS n FROM follows WHERE follower = ? AND pending = 0', u.id));
+      row(pad('Posts', 14) + await cnt('SELECT COUNT(*) AS n FROM posts WHERE user_id = ?', u.id));
+      row(pad('Reels', 14) + await cnt('SELECT COUNT(*) AS n FROM reels WHERE user_id = ?', u.id));
+      row(pad('Sessions', 14) + await cnt('SELECT COUNT(*) AS n FROM sessions WHERE user_id = ?', u.id));
+      (u.suspended ? bad : ok)(pad('État', 14) + (u.suspended ? 'SUSPENDU' : 'actif'));
+      dim('Les messages privés ne sont jamais affichés ici.');
+    } else if (cmd === 'verify' || cmd === 'unverify') {
+      if (need(1, cmd + ' <pseudo>')) return { out };
+      const u = await byName(args[0]); if (!u) { bad('Compte introuvable.'); return { out }; }
+      const st = cmd === 'verify' ? (VSTYLES.includes(args[1]) ? args[1] : 'blue') : null;
+      await one('UPDATE users SET verified = ?, vstyle = ? WHERE id = ? RETURNING id', st ? 1 : 0, st, u.id); sessionCache.clear();
+      await logAdmin(env, me, cmd, '@' + u.username, st); ok(cmd === 'verify' ? '@' + u.username + ' est vérifié (' + st + ').' : 'Badge retiré à @' + u.username + '.');
+    } else if (cmd === 'suspend' || cmd === 'unsuspend' || cmd === 'kick') {
+      if (need(1, cmd + ' <pseudo>')) return { out };
+      const u = await byName(args[0]); if (!u) { bad('Compte introuvable.'); return { out }; }
+      if (u.id === me.id) { bad('Tu ne peux pas faire ça sur toi-même.'); return { out }; }
+      if (u.is_admin && cmd !== 'kick') { bad('Un compte staff ne se suspend pas depuis la console.'); return { out }; }
+      const stm = [db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(u.id)];
+      if (cmd !== 'kick') stm.push(db.prepare('UPDATE users SET suspended = ? WHERE id = ?').bind(cmd === 'suspend' ? 1 : 0, u.id));
+      await db.batch(stm); sessionCache.clear(); await logAdmin(env, me, cmd, '@' + u.username);
+      ok(cmd === 'suspend' ? '@' + u.username + ' est suspendu et déconnecté.' : cmd === 'unsuspend' ? '@' + u.username + ' est réactivé.' : '@' + u.username + ' est déconnecté partout.');
+    } else if (cmd === 'reports') {
+      const rs = await all("SELECT r.id, r.kind, r.target, r.reason, r.created, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE r.status = 'open' ORDER BY r.id DESC LIMIT ?", Math.min(parseInt(args[0]) || 10, 40));
+      if (!rs.length) ok('Aucun signalement ouvert.'); else { h(pad('N°', 6) + pad('TYPE', 10) + pad('CIBLE', 8) + pad('PAR', 16) + 'RAISON'); for (const r of rs) row(pad(r.id, 6) + pad(r.kind, 10) + pad('#' + r.target, 8) + pad('@' + (r.who || '?'), 16) + String(r.reason || '').slice(0, 40)); dim('Pour agir : panneau staff (admin.html).'); }
+    } else if (cmd === 'log') {
+      const ls = await all('SELECT admin_name, action, target, created FROM admin_log ORDER BY id DESC LIMIT ?', Math.min(parseInt(args[0]) || 10, 50));
+      if (!ls.length) dim('Journal vide.'); for (const l of ls) row(pad(fdate(l.created).slice(5, 16), 13) + pad('@' + l.admin_name, 16) + pad(l.action, 14) + (l.target || ''));
+    } else if (cmd === 'announce') {
+      const text = args.join(' ').trim().slice(0, 300); if (!text) { bad('Écris le message : announce <texte>'); return { out }; }
+      await one('INSERT INTO announcements(text, admin_id, created) VALUES (?,?,?) RETURNING id', text, me.id, now()); await logAdmin(env, me, 'announce', null, text); ok('Annonce publiée.');
+    } else if (cmd === 'whoami') {
+      row('@' + me.username + '  (staff)');
+    } else if (cmd === 'version') {
+      row('Clik · console staff 1.0');
+    } else bad('Commande inconnue : « ' + cmd + ' ». Tape help pour la liste.');
+  } catch (e) { bad('Erreur : ' + String(e.message || e).slice(0, 120)); }
+  return { out };
+}
 
 const SEC_HEADERS = {
   'strict-transport-security': 'max-age=63072000; includeSubDomains; preload',
