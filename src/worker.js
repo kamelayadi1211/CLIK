@@ -1582,7 +1582,7 @@ const CMDS = {
   whoami: ['whoami', 'Qui est connecté dans la console'],
   clear: ['clear', 'Efface l’écran (aussi Ctrl+L)'],
   history: ['history', 'Tes dernières commandes'],
-  theme: ['theme <green|white|amber|blue>', 'Change les couleurs de la console'],
+  theme: ['theme <cmd|green|white|amber|blue>', 'Change les couleurs de la console'],
   login: ['login <pseudo>', 'Se connecter avec un compte staff'],
   logout: ['logout', 'Se déconnecter'],
   exit: ['exit', 'Ferme la console'],

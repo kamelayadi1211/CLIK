@@ -4,11 +4,11 @@
   const LOCAL = ['help', 'status', 'stats', 'online', 'users', 'find', 'user', 'verify', 'unverify', 'suspend', 'unsuspend', 'kick', 'reports', 'log', 'announce', 'whoami', 'version', 'report', 'ip', 'metrics', 'db', 'watch', 'clear', 'history', 'theme', 'login', 'logout', 'exit'];
   let me = null, hist = [], hi = 0, busy = false, askPass = null;
   try { hist = JSON.parse(sessionStorage.getItem('clik-console-hist') || '[]'); hi = hist.length; } catch {}
-  try { document.body.dataset.theme = localStorage.getItem('clik-console-theme') || 'green'; } catch {}
+  try { document.body.dataset.theme = localStorage.getItem('clik-console-theme') || 'cmd'; } catch {}
 
   const print = (text = '', cls = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; out.append(d); term.scrollTop = term.scrollHeight; return d; };
   const printServer = (lines, into) => { for (const l of lines) { const m = /^\[(ok|err|warn|dim|h)\]/.exec(l), r = /^\[run:([^\]]+)\]/.exec(l); const d = print(r ? l.slice(r[0].length) : m ? l.slice(m[0].length) : l, r ? 'run' : m ? m[1] : ''); if (r) { d.dataset.c = r[1]; d.tabIndex = 0; d.setAttribute('role', 'button'); } } };
-  const prompt = () => { ps.textContent = me ? 'clik@' + me.username + '> ' : 'clik> '; inp.type = 'text'; inp.classList.remove('pw'); };
+  const prompt = () => { ps.textContent = 'C:\\Clik' + (me ? '\\' + me.username : '') + '>'; inp.type = 'text'; inp.classList.remove('pw'); };
   const api = async (path, body) => {
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
     const j = await r.json().catch(() => ({}));
@@ -21,8 +21,8 @@
   }
 
   function banner() {
-    print('Clik Console  ·  réservé à l’équipe', 'h');
-    print('Écris help pour voir toutes les commandes.', 'dim');
+    print('Clik Console [Version ' + '10.0.2026]');
+    print('(c) Clik. Réservé à l’équipe. Tape help pour la liste des commandes.');
     print('');
   }
 
@@ -33,7 +33,7 @@
     if (cmd === 'history') { hist.slice(-20).forEach((h, i) => print(String(i + 1).padStart(3) + '  ' + h)); return; }
     if (cmd === 'theme') {
       const t = (rest[0] || '').toLowerCase();
-      if (!['green', 'white', 'amber', 'blue'].includes(t)) { print('Choisis : green, white, amber ou blue.', 'warn'); return; }
+      if (!['cmd', 'green', 'white', 'amber', 'blue'].includes(t)) { print('Choisis : cmd, green, white, amber ou blue.', 'warn'); return; }
       document.body.dataset.theme = t; try { localStorage.setItem('clik-console-theme', t); } catch {} print('Thème : ' + t, 'ok'); return;
     }
     if (cmd === 'logout') { try { await api('/api/logout', {}); } catch {} me = null; print('Déconnecté.', 'ok'); return; }
@@ -65,7 +65,7 @@
     if (watcher) { stopWatch(); }
     if (askPass !== null) {
       const user = askPass; askPass = null; busy = true; print('Mot de passe de @' + user + ' : ' + '•'.repeat(Math.min(v.length, 12)), 'dim');
-      try { const j = await api('/api/login', { username: user, password: v }); await whoami(); if (me) print('Bienvenue @' + me.username + '. Tape help.', 'ok'); else { await api('/api/logout', {}).catch(() => {}); print('Ce compte n’a pas accès à la console.', 'err'); } }
+      try { const j = await api('/api/login', { username: user, password: v }); await whoami(); if (me) print('Connecté : @' + me.username); else { await api('/api/logout', {}).catch(() => {}); print('Ce compte n’a pas accès à la console.', 'err'); } }
       catch (er) { print(er.message, 'err'); }
       busy = false; prompt(); return;
     }
@@ -88,8 +88,8 @@
   out.addEventListener('click', e => { const d = e.target.closest('.run'); if (!d || busy || getSelection().toString()) return; if (watcher) stopWatch(); inp.value = d.dataset.c; $('line').requestSubmit(); });
   (async () => {
     banner(); await whoami();
-    if (me) print('Connecté en tant que @' + me.username + '.', 'ok'); else print('Pas connecté. Tape : login <pseudo>', 'warn');
+    if (!me) { print('Pas connecté. Tape : login <pseudo>'); print(''); }
     prompt(); inp.focus();
-    if (me) run('status').then(() => prompt());
+    
   })();
 })();
