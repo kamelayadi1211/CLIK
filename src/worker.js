@@ -1580,7 +1580,7 @@ const pad = (v, n) => String(v).padEnd(n).slice(0, n);
 
 async function runCmd(env, me, line, req) {
   const db = env.DB, parts = line.match(/"[^"]*"|\S+/g).map(x => x.replace(/^"|"$/g, '')), cmd = parts[0].toLowerCase(), args = parts.slice(1);
-  const out = [], ok = t => out.push('[ok]' + t), bad = t => out.push('[err]' + t), warn = t => out.push('[warn]' + t), dim = t => out.push('[dim]' + t), h = t => out.push('[h]' + t), row = t => out.push(t);
+  const out = [], ok = t => out.push('[ok]' + t), bad = t => out.push('[err]' + t), warn = t => out.push('[warn]' + t), dim = t => out.push('[dim]' + t), h = t => out.push('[h]' + t), row = t => out.push(t), run = (c, t) => out.push('[run:' + c + ']' + t);
   const one = async (sql, ...b) => db.prepare(sql).bind(...b).first();
   const all = async (sql, ...b) => (await db.prepare(sql).bind(...b).all()).results;
   const cnt = async (sql, ...b) => (await one(sql, ...b)).n;
@@ -1655,12 +1655,12 @@ async function runCmd(env, me, line, req) {
       const nn = Math.min(Math.max(parseInt(args[0]) || 10, 1), 40);
       const us = await all('SELECT id, username, name, created, verified, suspended, is_admin FROM users ORDER BY id DESC LIMIT ?', nn);
       h(pad('ID', 6) + pad('PSEUDO', 20) + pad('CRÉÉ', 18) + 'ÉTAT');
-      for (const u of us) row(pad(u.id, 6) + pad('@' + u.username, 20) + pad(fdate(u.created).slice(0, 16), 18) + [u.is_admin ? 'staff' : '', u.verified ? 'vérifié' : '', u.suspended ? 'SUSPENDU' : ''].filter(Boolean).join(' '));
+      for (const u of us) run('user ' + u.username, pad(u.id, 6) + pad('@' + u.username, 20) + pad(fdate(u.created).slice(0, 16), 18) + [u.is_admin ? 'staff' : '', u.verified ? 'vérifié' : '', u.suspended ? 'SUSPENDU' : ''].filter(Boolean).join(' '));
     } else if (cmd === 'find') {
       if (need(1, 'find <texte>')) return { out };
       const like = '%' + args.join(' ').toLowerCase().replace(/[%_]/g, '') + '%';
       const us = await all('SELECT id, username, name, suspended FROM users WHERE lower(username) LIKE ? OR lower(name) LIKE ? ORDER BY id DESC LIMIT 20', like, like);
-      if (!us.length) warn('Aucun résultat.'); for (const u of us) row(pad(u.id, 6) + pad('@' + u.username, 22) + u.name + (u.suspended ? '  [SUSPENDU]' : ''));
+      if (!us.length) warn('Aucun résultat.'); else dim('Touche un compte pour l’ouvrir.'); for (const u of us) run('user ' + u.username, pad(u.id, 6) + pad('@' + u.username, 22) + u.name + (u.suspended ? '  [SUSPENDU]' : ''));
     } else if (cmd === 'user') {
       if (need(1, 'user <pseudo>')) return { out };
       const u = await byName(args[0]); if (!u) { bad('Compte introuvable.'); return { out }; }
@@ -1701,7 +1701,7 @@ async function runCmd(env, me, line, req) {
         const id = parseInt(args[0]); if (!id) { bad('Écris : report <n°>   (voir reports)'); return { out }; }
         const r = await one('SELECT r.*, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE r.id = ?', id); if (!r) { bad('Signalement introuvable.'); return { out }; }
         const act = (args[1] || '').toLowerCase();
-        if (!act) { h('Signalement n° ' + r.id + '  (' + r.status + ')'); row(pad('Type', 12) + r.kind + ' #' + r.target); row(pad('Contenu', 12) + await detail(r)); row(pad('Raison', 12) + r.reason); if (r.note) row(pad('Note', 12) + r.note); row(pad('Signalé par', 12) + '@' + (r.who || '?')); row(pad('Date', 12) + fdate(r.created)); dim('Actions : report ' + r.id + ' dismiss | done | remove | suspend'); return { out }; }
+        if (!act) { h('Signalement n° ' + r.id + '  (' + r.status + ')'); row(pad('Type', 12) + r.kind + ' #' + r.target); row(pad('Contenu', 12) + await detail(r)); row(pad('Raison', 12) + r.reason); if (r.note) row(pad('Note', 12) + r.note); row(pad('Signalé par', 12) + '@' + (r.who || '?')); row(pad('Date', 12) + fdate(r.created)); if (r.status === 'open') { dim('Touche une action :'); run('report ' + r.id + ' dismiss', '  ▶ dismiss   (ignorer)'); run('report ' + r.id + ' done', '  ▶ done      (traité)'); run('report ' + r.id + ' remove', '  ▶ remove    (supprimer le contenu)'); run('report ' + r.id + ' suspend', '  ▶ suspend   (suspendre la personne)'); run('reports', '  ◀ retour à la liste'); } return { out }; }
         if (!['dismiss', 'done', 'remove', 'suspend'].includes(act)) { bad('Action inconnue. Choisis : dismiss, done, remove, suspend.'); return { out }; }
         if (act === 'remove' && ['post', 'reel', 'story'].includes(r.kind)) { const tb = tbl[r.kind], row0 = await one(`SELECT * FROM ${tb} WHERE id = ?`, r.target); if (row0) { await dropMedia(env, row0, row0.user_id); await db.prepare(`DELETE FROM ${tb} WHERE id = ?`).bind(r.target).run(); } }
         else if (act === 'remove' && r.kind === 'comment') await db.prepare('DELETE FROM comments WHERE id = ?').bind(r.target).run();
@@ -1712,15 +1712,15 @@ async function runCmd(env, me, line, req) {
           await db.batch([db.prepare('UPDATE users SET suspended = 1 WHERE id = ?').bind(uid), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid)]); sessionCache.clear();
         }
         await db.prepare('UPDATE reports SET status = ?, handled_by = ?, handled_at = ? WHERE id = ?').bind(act === 'dismiss' ? 'dismissed' : 'handled', me.id, now(), r.id).run();
-        await logAdmin(env, me, 'report-' + act, r.kind + '#' + r.target, r.reason); ok('Signalement n° ' + r.id + ' : ' + act + '.');
+        await logAdmin(env, me, 'report-' + act, r.kind + '#' + r.target, r.reason); ok('Signalement n° ' + r.id + ' : ' + act + '.'); run('reports', '◀ retour à la liste');
       } else {
         const st = (args[0] || '').toLowerCase(), closed = st === 'closed', lim = st === 'all' ? 200 : 60;
         const rs = await all(`SELECT r.*, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE ${closed ? "r.status != 'open'" : "r.status = 'open'"} ORDER BY r.id DESC LIMIT ?`, lim);
         if (!rs.length) ok(closed ? 'Aucun signalement traité.' : 'Aucun signalement ouvert.');
         else {
           h(rs.length + (closed ? ' signalement(s) traité(s)' : ' signalement(s) ouvert(s)'));
-          for (const r of rs) { warn('#' + r.id + '  ' + r.kind + ' #' + r.target + '  · ' + ago(r.created) + '  · par @' + (r.who || '?')); row('    ' + await detail(r)); row('    Raison : ' + String(r.reason || '').slice(0, 80) + (r.note ? ' — ' + String(r.note).slice(0, 80) : '')); }
-          dim('Détail : report <n°>     Traiter : report <n°> dismiss | done | remove | suspend');
+          for (const r of rs) { run('report ' + r.id, '▶ report ' + r.id + '  ' + r.kind + ' #' + r.target + '  · ' + ago(r.created) + '  · par @' + (r.who || '?')); row('    ' + await detail(r)); row('    Raison : ' + String(r.reason || '').slice(0, 80) + (r.note ? ' — ' + String(r.note).slice(0, 80) : '')); }
+          dim('Touche un signalement pour l’ouvrir.');
         }
       }
     } else if (cmd === 'log') {

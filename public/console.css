@@ -19,3 +19,6 @@ body{font:15px/1.45 "Cascadia Mono","Cascadia Code",Consolas,"SF Mono",Menlo,"De
 #quick{position:fixed;left:0;right:0;bottom:0;height:46px;display:flex;gap:6px;align-items:center;padding:6px 10px;background:var(--bg);border-top:1px solid var(--dim);overflow-x:auto}
 #quick button{flex:none;font:inherit;font-size:13px;color:var(--fg);background:transparent;border:1px solid var(--dim);border-radius:4px;padding:5px 12px;cursor:pointer}
 #quick button:hover,#quick button:active{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+
+.run{color:var(--h);cursor:pointer;border-radius:3px;padding:1px 4px;margin-left:-4px}
+.run:hover,.run:focus{background:var(--accent);color:var(--bg);outline:0}

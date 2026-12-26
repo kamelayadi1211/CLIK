@@ -7,7 +7,7 @@
   try { document.body.dataset.theme = localStorage.getItem('clik-console-theme') || 'green'; } catch {}
 
   const print = (text = '', cls = '') => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; out.append(d); term.scrollTop = term.scrollHeight; return d; };
-  const printServer = lines => { for (const l of lines) { const m = /^\[(ok|err|warn|dim|h)\]/.exec(l); print(m ? l.slice(m[0].length) : l, m ? m[1] : ''); } };
+  const printServer = (lines, into) => { for (const l of lines) { const m = /^\[(ok|err|warn|dim|h)\]/.exec(l), r = /^\[run:([^\]]+)\]/.exec(l); const d = print(r ? l.slice(r[0].length) : m ? l.slice(m[0].length) : l, r ? 'run' : m ? m[1] : ''); if (r) { d.dataset.c = r[1]; d.tabIndex = 0; d.setAttribute('role', 'button'); } } };
   const prompt = () => { ps.textContent = me ? 'clik@' + me.username + '> ' : 'clik> '; inp.type = 'text'; inp.classList.remove('pw'); };
   const api = async (path, body) => {
     const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
@@ -85,6 +85,7 @@
   });
   term.addEventListener('click', () => { if (!getSelection().toString()) inp.focus(); });
 
+  out.addEventListener('click', e => { const d = e.target.closest('.run'); if (!d || busy || getSelection().toString()) return; if (watcher) stopWatch(); inp.value = d.dataset.c; $('line').requestSubmit(); });
   $('quick').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || busy) return; if (watcher) stopWatch(); inp.value = b.dataset.c; $('line').requestSubmit(); });
   (async () => {
     banner(); await whoami();
