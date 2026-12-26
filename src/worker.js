@@ -1559,7 +1559,11 @@ const CMDS = {
   suspend: ['suspend <pseudo>', 'Suspend un compte et coupe ses sessions'],
   unsuspend: ['unsuspend <pseudo>', 'Réactive un compte suspendu'],
   kick: ['kick <pseudo>', 'Déconnecte un compte partout (il pourra se reconnecter)'],
-  reports: ['reports [nombre]', 'Signalements ouverts'],
+  reports: ['reports [all|closed]', 'Tous les signalements ouverts, avec le contenu signalé'],
+  report: ['report <n°> [dismiss|done|remove|suspend]', 'Détail d’un signalement, ou le traiter'],
+  watch: ['watch <commande>', 'Répète une commande toutes les 5 s (Ctrl+C pour arrêter)'],
+  metrics: ['metrics', 'CPU, durée, requêtes et erreurs du serveur (24 h)'],
+  db: ['db', 'Taille de la base et nombre de lignes par table'],
   log: ['log [nombre]', 'Dernières actions du staff'],
   announce: ['announce <texte>', 'Publie une annonce visible par tout le monde'],
   whoami: ['whoami', 'Qui est connecté dans la console'],
@@ -1588,19 +1592,55 @@ async function runCmd(env, me, line, req) {
       if (args[0] && CMDS[args[0].toLowerCase()]) { const c = CMDS[args[0].toLowerCase()]; h(c[0]); row('  ' + c[1]); }
       else { h('Commandes disponibles :'); for (const [k, v] of Object.entries(CMDS)) row('  ' + pad(v[0], 46) + v[1]); dim('Astuce : Tab complète une commande, ↑ ↓ rappellent les précédentes.'); }
     } else if (cmd === 'status') {
-      const t0 = Date.now(); await one('SELECT 1 AS n'); const ms = Date.now() - t0;
-      h('CLIK · état du serveur');
-      ok('Serveur          en ligne' + (req.cf && req.cf.colo ? '  (datacenter ' + req.cf.colo + ')' : ''));
-      (ms < 250 ? ok : warn)('Base de données  ' + (ms < 250 ? 'OK' : 'lente') + '  (' + ms + ' ms)');
+      const t0 = Date.now(); const pr = await db.prepare('SELECT 1 AS n').run(); const ms = Date.now() - t0;
+      h('CLIK · état de l’application');
+      ok(pad('Serveur', 18) + 'en ligne' + (req.cf && req.cf.colo ? '  (datacenter ' + req.cf.colo + (req.cf.country ? ', ' + req.cf.country : '') + ')' : ''));
+      let sv = ''; try { const r = await env.ASSETS.fetch(new Request(new URL('/sw.js', req.url))); sv = ((await r.text()).match(/VERSION\s*=\s*'([^']+)'/) || [])[1] || ''; } catch {}
+      if (sv) row(pad('Version du site', 18) + sv);
+      (ms < 250 ? ok : warn)(pad('Base de données', 18) + (ms < 250 ? 'OK' : 'lente') + '  (' + ms + ' ms)');
+      const bytes = pr.meta && pr.meta.size_after; if (bytes) row(pad('Taille base', 18) + (bytes / 1048576).toFixed(2) + ' Mo  (limite gratuite 500 Mo : ' + (bytes / 5242880).toFixed(1) + ' %)');
       let on = 0; try { on = (await hub(env).onlineIds()).length; } catch {}
-      row('Connectés        ' + on);
-      row('Comptes          ' + await cnt('SELECT COUNT(*) AS n FROM users') + '   (+' + await cnt('SELECT COUNT(*) AS n FROM users WHERE created > ?', now() - day) + ' aujourd’hui)');
-      row('Messages 24 h    ' + await cnt('SELECT COUNT(*) AS n FROM messages WHERE created > ?', now() - day));
-      row('Actifs 24 h      ' + await cnt('SELECT COUNT(DISTINCT sender) AS n FROM messages WHERE created > ?', now() - day));
+      row(pad('Connectés', 18) + on);
+      row(pad('Comptes', 18) + await cnt('SELECT COUNT(*) AS n FROM users') + '   (+' + await cnt('SELECT COUNT(*) AS n FROM users WHERE created > ?', now() - day) + ' aujourd’hui)');
+      row(pad('Messages 24 h', 18) + await cnt('SELECT COUNT(*) AS n FROM messages WHERE created > ?', now() - day));
+      row(pad('Actifs 24 h', 18) + await cnt('SELECT COUNT(DISTINCT sender) AS n FROM messages WHERE created > ?', now() - day));
+      row(pad('Posts / reels 24 h', 18) + await cnt('SELECT COUNT(*) AS n FROM posts WHERE created > ?', now() - day) + ' / ' + await cnt('SELECT COUNT(*) AS n FROM reels WHERE created > ?', now() - day));
+      row(pad('Sessions ouvertes', 18) + await cnt('SELECT COUNT(*) AS n FROM sessions'));
+      try { row(pad('Notifs push', 18) + await cnt('SELECT COUNT(*) AS n FROM push_subs') + ' appareils'); } catch {}
+      try { row(pad('Messages programmés', 18) + await cnt('SELECT COUNT(*) AS n FROM scheduled')); } catch {}
       const rep = await cnt("SELECT COUNT(*) AS n FROM reports WHERE status = 'open'");
-      (rep ? warn : ok)('Signalements     ' + rep + (rep ? ' à traiter  → reports' : ' ouverts'));
-      const sus = await cnt('SELECT COUNT(*) AS n FROM users WHERE suspended = 1'); row('Suspendus        ' + sus);
-      row('Heure serveur    ' + fdate(now()));
+      (rep ? warn : ok)(pad('Signalements', 18) + rep + (rep ? ' à traiter  → reports' : ' ouverts'));
+      row(pad('Suspendus', 18) + await cnt('SELECT COUNT(*) AS n FROM users WHERE suspended = 1'));
+      row(pad('Courriel (SMTP)', 18) + (env.SMTP_USER && env.SMTP_PASS ? 'configuré' : 'NON configuré'));
+      row(pad('Heure serveur', 18) + fdate(now()));
+      dim('CPU, durée et erreurs : tape metrics.');
+    } else if (cmd === 'metrics') {
+      const tok = env.CF_API_TOKEN, acc = env.CF_ACCOUNT_ID || 'f73de5927eb2763af77eead2b9ab7541';
+      if (!tok) { warn('Les chiffres de CPU viennent de Cloudflare et demandent une clé de lecture.'); dim('1) dash.cloudflare.com → Mon profil → Jetons API → Créer un jeton → modèle « Lire les analyses » (Analytics: Read).'); dim('2) Workers → clik → Paramètres → Variables et secrets → ajoute le secret CF_API_TOKEN.'); dim('Ensuite metrics affichera tout ici.'); }
+      else {
+        const t1 = new Date().toISOString(), t0 = new Date(now() - day).toISOString();
+        const gql = { query: `query($a:String!,$s:String!,$f:Time!,$t:Time!){viewer{accounts(filter:{accountTag:$a}){w:workersInvocationsAdaptive(limit:1,filter:{scriptName:$s,datetime_geq:$f,datetime_leq:$t}){sum{requests errors subrequests} quantiles{cpuTimeP50 cpuTimeP99 wallTimeP50 wallTimeP99}} d:d1AnalyticsAdaptiveGroups(limit:1,filter:{datetime_geq:$f,datetime_leq:$t}){sum{readQueries writeQueries rowsRead rowsWritten}}}}}`, variables: { a: acc, s: 'clik', f: t0, t: t1 } };
+        const r = await fetch('https://api.cloudflare.com/client/v4/graphql', { method: 'POST', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: JSON.stringify(gql) });
+        const j = await r.json().catch(() => ({})); const A = j.data && j.data.viewer && j.data.viewer.accounts && j.data.viewer.accounts[0];
+        if (!A) { bad('Cloudflare a refusé la requête (' + (j.errors && j.errors[0] && j.errors[0].message || r.status) + ').'); }
+        else {
+          const w = (A.w && A.w[0]) || { sum: {}, quantiles: {} }, d = (A.d && A.d[0]) || { sum: {} };
+          h('CLIK · mesures Cloudflare, dernières 24 h');
+          row(pad('Requêtes', 20) + (w.sum.requests || 0)); ((w.sum.errors || 0) ? warn : ok)(pad('Erreurs', 20) + (w.sum.errors || 0));
+          const us = v => v == null ? '-' : v >= 1000 ? (v / 1000).toFixed(1) + ' ms' : Math.round(v) + ' µs';
+          row(pad('CPU (médiane)', 20) + us(w.quantiles.cpuTimeP50)); row(pad('CPU (pire 1 %)', 20) + us(w.quantiles.cpuTimeP99));
+          row(pad('Durée (médiane)', 20) + us(w.quantiles.wallTimeP50)); row(pad('Durée (pire 1 %)', 20) + us(w.quantiles.wallTimeP99));
+          dim('La limite gratuite est de 10 ms de CPU par requête.');
+          row(pad('Base : lectures', 20) + (d.sum.readQueries || 0)); row(pad('Base : écritures', 20) + (d.sum.writeQueries || 0));
+          row(pad('Lignes lues', 20) + (d.sum.rowsRead || 0) + '   (limite gratuite 5 M / jour)'); row(pad('Lignes écrites', 20) + (d.sum.rowsWritten || 0) + '   (limite 100 000 / jour)');
+        }
+      }
+    } else if (cmd === 'db') {
+      const pr = await db.prepare('SELECT 1').run(); h('Base de données');
+      if (pr.meta && pr.meta.size_after) row(pad('Taille', 20) + (pr.meta.size_after / 1048576).toFixed(2) + ' Mo');
+      const ts = await all("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name");
+      const rows = []; for (const t of ts) { try { rows.push([t.name, await cnt(`SELECT COUNT(*) AS n FROM "${t.name}"`)]); } catch {} }
+      rows.sort((x, y) => y[1] - x[1]); for (const [n, c] of rows) row(pad(n, 24) + c);
     } else if (cmd === 'stats') {
       h('CLIK · chiffres');
       for (const [l, t] of [['Comptes', 'users'], ['Messages', 'messages'], ['Posts', 'posts'], ['Reels', 'reels'], ['Stories', 'stories'], ['Commentaires', 'comments'], ['Abonnements', 'follows'], ['Groupes', 'groups']]) { try { row(pad(l, 14) + await cnt(`SELECT COUNT(*) AS n FROM ${t}`)); } catch {} }
@@ -1649,9 +1689,40 @@ async function runCmd(env, me, line, req) {
       if (cmd !== 'kick') stm.push(db.prepare('UPDATE users SET suspended = ? WHERE id = ?').bind(cmd === 'suspend' ? 1 : 0, u.id));
       await db.batch(stm); sessionCache.clear(); await logAdmin(env, me, cmd, '@' + u.username);
       ok(cmd === 'suspend' ? '@' + u.username + ' est suspendu et déconnecté.' : cmd === 'unsuspend' ? '@' + u.username + ' est réactivé.' : '@' + u.username + ' est déconnecté partout.');
-    } else if (cmd === 'reports') {
-      const rs = await all("SELECT r.id, r.kind, r.target, r.reason, r.created, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE r.status = 'open' ORDER BY r.id DESC LIMIT ?", Math.min(parseInt(args[0]) || 10, 40));
-      if (!rs.length) ok('Aucun signalement ouvert.'); else { h(pad('N°', 6) + pad('TYPE', 10) + pad('CIBLE', 8) + pad('PAR', 16) + 'RAISON'); for (const r of rs) row(pad(r.id, 6) + pad(r.kind, 10) + pad('#' + r.target, 8) + pad('@' + (r.who || '?'), 16) + String(r.reason || '').slice(0, 40)); dim('Pour agir : panneau staff (admin.html).'); }
+    } else if (cmd === 'reports' || cmd === 'report') {
+      const tbl = { post: 'posts', reel: 'reels', story: 'stories', comment: 'comments' };
+      const detail = async r => {
+        let what = '';
+        if (r.kind === 'user') { const u = await one('SELECT username, name, suspended FROM users WHERE id = ?', r.target); what = u ? '@' + u.username + ' (' + u.name + ')' + (u.suspended ? ' [SUSPENDU]' : '') : '(compte supprimé)'; }
+        else if (tbl[r.kind]) { const it = await one(`SELECT t.id, ${r.kind === 'comment' ? 't.body AS cap' : 't.caption AS cap'}, u.username FROM ${tbl[r.kind]} t JOIN users u ON u.id = t.user_id WHERE t.id = ?`, r.target); what = it ? '@' + it.username + ' · « ' + String(it.cap || '(sans texte)').slice(0, 80) + ' »' : '(déjà supprimé)'; }
+        return what;
+      };
+      if (cmd === 'report') {
+        const id = parseInt(args[0]); if (!id) { bad('Écris : report <n°>   (voir reports)'); return { out }; }
+        const r = await one('SELECT r.*, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE r.id = ?', id); if (!r) { bad('Signalement introuvable.'); return { out }; }
+        const act = (args[1] || '').toLowerCase();
+        if (!act) { h('Signalement n° ' + r.id + '  (' + r.status + ')'); row(pad('Type', 12) + r.kind + ' #' + r.target); row(pad('Contenu', 12) + await detail(r)); row(pad('Raison', 12) + r.reason); if (r.note) row(pad('Note', 12) + r.note); row(pad('Signalé par', 12) + '@' + (r.who || '?')); row(pad('Date', 12) + fdate(r.created)); dim('Actions : report ' + r.id + ' dismiss | done | remove | suspend'); return { out }; }
+        if (!['dismiss', 'done', 'remove', 'suspend'].includes(act)) { bad('Action inconnue. Choisis : dismiss, done, remove, suspend.'); return { out }; }
+        if (act === 'remove' && ['post', 'reel', 'story'].includes(r.kind)) { const tb = tbl[r.kind], row0 = await one(`SELECT * FROM ${tb} WHERE id = ?`, r.target); if (row0) { await dropMedia(env, row0, row0.user_id); await db.prepare(`DELETE FROM ${tb} WHERE id = ?`).bind(r.target).run(); } }
+        else if (act === 'remove' && r.kind === 'comment') await db.prepare('DELETE FROM comments WHERE id = ?').bind(r.target).run();
+        if (act === 'suspend') {
+          let uid = r.target; if (r.kind !== 'user') uid = tbl[r.kind] ? (await one(`SELECT user_id FROM ${tbl[r.kind]} WHERE id = ?`, r.target) || {}).user_id : 0;
+          const tu = uid && await one('SELECT is_admin FROM users WHERE id = ?', uid);
+          if (!uid || uid === me.id || (tu && tu.is_admin)) { bad('Impossible de suspendre cette personne.'); return { out }; }
+          await db.batch([db.prepare('UPDATE users SET suspended = 1 WHERE id = ?').bind(uid), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(uid)]); sessionCache.clear();
+        }
+        await db.prepare('UPDATE reports SET status = ?, handled_by = ?, handled_at = ? WHERE id = ?').bind(act === 'dismiss' ? 'dismissed' : 'handled', me.id, now(), r.id).run();
+        await logAdmin(env, me, 'report-' + act, r.kind + '#' + r.target, r.reason); ok('Signalement n° ' + r.id + ' : ' + act + '.');
+      } else {
+        const st = (args[0] || '').toLowerCase(), closed = st === 'closed', lim = st === 'all' ? 200 : 60;
+        const rs = await all(`SELECT r.*, ru.username AS who FROM reports r LEFT JOIN users ru ON ru.id = r.reporter WHERE ${closed ? "r.status != 'open'" : "r.status = 'open'"} ORDER BY r.id DESC LIMIT ?`, lim);
+        if (!rs.length) ok(closed ? 'Aucun signalement traité.' : 'Aucun signalement ouvert.');
+        else {
+          h(rs.length + (closed ? ' signalement(s) traité(s)' : ' signalement(s) ouvert(s)'));
+          for (const r of rs) { warn('#' + r.id + '  ' + r.kind + ' #' + r.target + '  · ' + ago(r.created) + '  · par @' + (r.who || '?')); row('    ' + await detail(r)); row('    Raison : ' + String(r.reason || '').slice(0, 80) + (r.note ? ' — ' + String(r.note).slice(0, 80) : '')); }
+          dim('Détail : report <n°>     Traiter : report <n°> dismiss | done | remove | suspend');
+        }
+      }
     } else if (cmd === 'log') {
       const ls = await all('SELECT admin_name, action, target, created FROM admin_log ORDER BY id DESC LIMIT ?', Math.min(parseInt(args[0]) || 10, 50));
       if (!ls.length) dim('Journal vide.'); for (const l of ls) row(pad(fdate(l.created).slice(5, 16), 13) + pad('@' + l.admin_name, 16) + pad(l.action, 14) + (l.target || ''));

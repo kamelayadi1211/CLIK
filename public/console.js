@@ -1,7 +1,7 @@
 (() => {
   const $ = id => document.getElementById(id);
   const out = $('out'), inp = $('in'), ps = $('ps'), term = $('term');
-  const LOCAL = ['help', 'status', 'stats', 'online', 'users', 'find', 'user', 'verify', 'unverify', 'suspend', 'unsuspend', 'kick', 'reports', 'log', 'announce', 'whoami', 'version', 'clear', 'history', 'theme', 'login', 'logout', 'exit'];
+  const LOCAL = ['help', 'status', 'stats', 'online', 'users', 'find', 'user', 'verify', 'unverify', 'suspend', 'unsuspend', 'kick', 'reports', 'log', 'announce', 'whoami', 'version', 'report', 'metrics', 'db', 'watch', 'clear', 'history', 'theme', 'login', 'logout', 'exit'];
   let me = null, hist = [], hi = 0, busy = false, askPass = null;
   try { hist = JSON.parse(sessionStorage.getItem('clik-console-hist') || '[]'); hi = hist.length; } catch {}
   try { document.body.dataset.theme = localStorage.getItem('clik-console-theme') || 'green'; } catch {}
@@ -43,13 +43,26 @@
       askPass = user; ps.textContent = 'Mot de passe de @' + user + ' : '; inp.classList.add('pw'); inp.type = 'password'; return;
     }
     if (!me) { print('Tu n’es pas connecté. Tape : login <pseudo>', 'warn'); return; }
+    if (cmd === 'watch') { const sub = rest.join(' '); if (!sub) { print('Écris : watch <commande>   (ex. watch status)', 'warn'); return; } return startWatch(sub); }
     try { const r = await api('/api/admin/cmd', { line }); printServer(r.out || []); }
     catch (e) { if (e.status === 401 || e.status === 403) { me = null; print('Session expirée ou accès refusé. Tape : login <pseudo>', 'err'); } else print(e.message, 'err'); }
+  }
+
+  let watcher = null;
+  function stopWatch(msg) { if (watcher) { clearInterval(watcher.t); watcher = null; if (msg) print(msg, 'dim'); prompt(); } }
+  async function startWatch(sub) {
+    const box = document.createElement('div'); box.className = 'watchbox'; out.append(box);
+    const tick = async () => {
+      try { const r = await api('/api/admin/cmd', { line: sub }); box.replaceChildren(); for (const l of r.out || []) { const m = /^\[(ok|err|warn|dim|h)\]/.exec(l), d = document.createElement('div'); if (m) d.className = m[1]; d.textContent = m ? l.slice(m[0].length) : l; box.append(d); } const f = document.createElement('div'); f.className = 'dim'; f.textContent = '— actualisé ' + new Date().toLocaleTimeString() + ' · Ctrl+C pour arrêter —'; box.append(f); term.scrollTop = term.scrollHeight; }
+      catch (e) { stopWatch(e.message); }
+    };
+    await tick(); watcher = { t: setInterval(tick, 5000) }; ps.textContent = '';
   }
 
   async function submit(e) {
     e.preventDefault(); if (busy) return;
     const v = inp.value; inp.value = '';
+    if (watcher) { stopWatch(); }
     if (askPass !== null) {
       const user = askPass; askPass = null; busy = true; print('Mot de passe de @' + user + ' : ' + '•'.repeat(Math.min(v.length, 12)), 'dim');
       try { const j = await api('/api/login', { username: user, password: v }); await whoami(); if (me) print('Bienvenue @' + me.username + '. Tape help.', 'ok'); else { await api('/api/logout', {}).catch(() => {}); print('Ce compte n’a pas accès à la console.', 'err'); } }
@@ -68,10 +81,11 @@
     else if (e.key === 'ArrowDown') { e.preventDefault(); inp.value = hi < hist.length - 1 ? hist[++hi] : (hi = hist.length, ''); }
     else if (e.key === 'Tab') { e.preventDefault(); const w = inp.value; if (w && !w.includes(' ')) { const m = LOCAL.filter(c => c.startsWith(w.toLowerCase())); if (m.length === 1) inp.value = m[0] + ' '; else if (m.length > 1) print(m.join('   '), 'dim'); } }
     else if (e.ctrlKey && e.key.toLowerCase() === 'l') { e.preventDefault(); out.replaceChildren(); }
-    else if (e.ctrlKey && e.key.toLowerCase() === 'c') { e.preventDefault(); if (askPass !== null) { askPass = null; print('^C', 'dim'); prompt(); } inp.value = ''; }
+    else if (e.ctrlKey && e.key.toLowerCase() === 'c') { e.preventDefault(); if (watcher) stopWatch('^C'); else if (askPass !== null) { askPass = null; print('^C', 'dim'); prompt(); } inp.value = ''; }
   });
   term.addEventListener('click', () => { if (!getSelection().toString()) inp.focus(); });
 
+  $('quick').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || busy) return; if (watcher) stopWatch(); inp.value = b.dataset.c; $('line').requestSubmit(); });
   (async () => {
     banner(); await whoami();
     if (me) print('Connecté en tant que @' + me.username + '.', 'ok'); else print('Pas connecté. Tape : login <pseudo>', 'warn');
